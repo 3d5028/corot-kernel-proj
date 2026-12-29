@@ -12,7 +12,7 @@
 
 | 路径 | 作用 |
 |---|---|
-| `.github/workflows/ci-thin-verify.yml` | **一键 CI：thin LTO 验证**，内部调用下游 fork 仓库的 `build.yml` |
+| （见下）**一键 CI：thin LTO 验证** | 位于 fork 仓库 `3d5028/GKI_KernelSU_SUSFS` 的 `.github/workflows/ci-thin-verify.yml`：本地 `uses: ./.github/workflows/build.yml` + `secrets: inherit`，直接复用已配好的 KEYSTORE 等 secret。跨仓库调用会 `startup_failure`（`secrets: inherit` 不允许 + build.yml 未声明 workflow_call secrets），故不放本仓库 |
 | `scripts/ecs_bootstrap.sh` | 新 ECS 一键拉取部署（源码 + clang + 依赖 + 预检） |
 | `scripts/ladder_build.sh` | 本地阶梯编译 V0→V4（全部 thin） |
 | `scripts/verify_artifacts.sh` | 产物校验（sha256、关键 config、版本串） |
@@ -30,7 +30,7 @@
 ```bash
 # 网页：Actions -> "corot thin-LTO verify" -> Run workflow
 # 或 gh CLI：
-gh workflow run ci-thin-verify.yml -f sub_level=227 -f os_patch_level=lts
+gh workflow run ci-thin-verify.yml --repo 3d5028/GKI_KernelSU_SUSFS -f sub_level=227 -f os_patch_level=lts
 ```
 
 CI 默认：`android13 / 5.15 / 227 / lts`、thin LTO、SukiSU、KPM 禁用、BBG/ReKernel/NoMount/网络 全关（基线验证）。开关见 workflow inputs。
