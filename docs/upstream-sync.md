@@ -41,3 +41,18 @@ grep '^SUBLEVEL' $KR/common/Makefile
 | 只改一个 sysctl/刷机 | 都不需要 | 都不需要 |
 
 CI 超时上限：`build.yml` 里 `timeout-minutes: 210`。github hosted 单 job 上限 6h。
+
+## 上游更新后“clone 就能编译吗？”——诚实回答
+
+**CI 路线：是。**
+`gh workflow run ci-thin-verify.yml --repo 3d5028/GKI_KernelSU_SUSFS -f os_patch_level=lts`
+不需要任何本地环境：runner 上 `repo init` 拉源码、npm/apt 工具、ccache 全由 `build.yml` 自助完成。
+（实测 2026-12-29 run 52519854750 已跑进“编译内核”。）
+
+**ECS 自建路线：还不能 100% 一键，需一口气确认 4 件事：**
+1. `scripts/ecs_bootstrap.sh` 是**本次部署后回写的脚本，未再从空白机器端到端跑过**——快捷但未验证；先 `bash ecs_bootstrap.sh --preflight-only`。
+2. `$WORK/cert.der`（自签证书 711B/392b8056…）**不在任何仓库里**（故意），必须从本机/上一台 ECS 拷入，否则 `bake_cert` 会跳过、管理器不被加冕。
+3. 源码 tarball URL 可用性：`android.googlesource.com/kernel/common/+archive/refs/heads/android13-5.15-lts.tar.gz` 测过 200；国内镜像（tuna）未验证。
+4. 工具链：`clang-r450784e` 走稀疏克隆 + `fetch_lfs_par.py`（4 个 LFS 大文件 ~580MB，ECS 实测需要重续才不会白跑）。
+
+所以：上游更新后**优先用 CI（零本地准备）；只有要大改/多版阶梯时再上 ECS，并按上面的清单逐项确认**。

@@ -27,13 +27,18 @@
 
 ## 快速开始：云端 CI（thin LTO 验证）
 
+> 注：CI 在 fork 仓库里（它已有 KEYSTORE 等 secrets）：
+> https://github.com/3d5028/GKI_KernelSU_SUSFS → Actions → **corot thin-LTO verify**
+
 ```bash
 # 网页：Actions -> "corot thin-LTO verify" -> Run workflow
 # 或 gh CLI：
-gh workflow run ci-thin-verify.yml --repo 3d5028/GKI_KernelSU_SUSFS -f sub_level=227 -f os_patch_level=lts
+gh workflow run ci-thin-verify.yml --repo 3d5028/GKI_KernelSU_SUSFS \
+  -f sub_level=227 -f os_patch_level=lts
 ```
 
-CI 默认：`android13 / 5.15 / 227 / lts`、thin LTO、SukiSU、KPM 禁用、BBG/ReKernel/NoMount/网络 全关（基线验证）。开关见 workflow inputs。
+CI 默认：`android13 / 5.15 / 227 / lts`、thin LTO、SukiSU、KPM 禁用；BBG/网络/ReKernel/NoMount 四开关默认 false（纯基线）。
+实测：2026-12-29 run 52519854750 已进入「编译内核」步骤（hosted runner）——默认参数确实能跑。
 
 ## 快速开始：ECS 自建机
 

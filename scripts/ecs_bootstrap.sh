@@ -128,7 +128,19 @@ fetch_ksu() {
   if [ ! -d "$WS/susfs4ksu" ]; then
     git clone -b gki-android13-5.15 https://gitlab.com/simonpunk/susfs4ksu.git "$WS/susfs4ksu" >>"$LOGS/ksu.log" 2>&1 || log "WARN susfs clone failed"
   fi
-  log "KSU/SUSFS OK"
+  # SUSFS 补丁（apply.sh 需要的工作目录是 $KR，环境变量也照 CI 传）
+  if [ -x "$WS/scripts/susfs_fixes/apply.sh" ]; then
+    ( cd "$KR" && ANDROID_VERSION=android13 KERNEL_VERSION=5.15 KSU_VARIANT=SukiSU \
+        OS_PATCH_LEVEL=lts SUB_LEVEL=227 KERNEL_ROOT=$KR SUSFS4KSU=$WS/susfs4ksu \
+        KERNEL_PATCHES=$WS/kernel_patches ZZH_PATCHES=$WS LEGACY_SUKISU_CONFIG= \
+        bash "$WS/scripts/susfs_fixes/apply.sh" ) >>"$LOGS/ksu.log" 2>&1 || log "susfs apply 请检查（日志 $LOGS/ksu.log）"
+  fi
+  # zram lz4k 接管（$WS/zram/ 与 SukiSU_patch/other/zram 均来自 fork 仓库）
+  if [ -d "$WS/zram/lz4" ]; then
+    ( cd "$K" && cp -r "$WS/zram/lz4/." "$K/lib/lz4/" && cp -r "$WS/zram/include/linux/." "$K/include/linux/" \
+      && bash "$WS/zram/apply_lz4_neon.sh" ) >>"$LOGS/ksu.log" 2>&1 || log "zram lz4 增强请检查"
+  fi
+  log "KSU/SUSFS/zram OK"
 }
 
 # ---------------------------------------------------------------- 5. 证书烘焙（按当前设备同源，值从 $WORK/stock_defconfig 附近的 cert.der）
@@ -155,20 +167,23 @@ PY
 # ---------------------------------------------------------------- 6. 预检
 preflight_check() {
   local KR=$WORK/android13-5.15-227
+  for f in "$KR/build/build.sh" "$KR/build/kernel/build.sh" "$KR/common/build.config.gki.aarch64" "$KR/common/build.config.gki" "$KR/common/kernel/Makefile"; do [ -e "$f" ] || die "missing $f"; done
   [ -f "$KR/common/Makefile" ] || die "$KR/common/Makefile missing"
   grep -q '^SUBLEVEL = 227$' "$KR/common/Makefile" || die "SUBLEVEL != 227"
   [ "$(find "$KR/common" -name '*.rej' 2>/dev/null | wc -l)" = 0 ] || die "存在 .rej 残留"
-  [ -x "$KR/prebuilts/clang/host/linux-x86/clang-r450784e/bin/clang" ] || die "clang not linked"
-  "$KR/prebuilts/clang/host/linux-x86/clang-r450784e/bin/clang" --version | grep -q '14\.0\.7' || die "clang != 14.0.7"
+  [ -x "$WORK/clang-r450784e/bin/clang" ] || die "clang-r450784e missing at $WORK/clang-r450784e"
+  "$WORK/clang-r450784e/bin/clang" --version | grep -q '14\.0\.7' || die "clang != 14.0.7"
   grep -q '^# CONFIG_KPM is not set' "$KR/out/android13-5.15/common/.config" 2>/dev/null || true
   for c in ccache zip python3 git curl; do command -v "$c" >/dev/null || die "缺少 $c"; done
+  [ -d "$KR/KernelSU" ] || die "KernelSU tree missing"
+  grep -rn 'aligned-manager' "$KR/KernelSU/kernel/" >/dev/null 2>&1 || die "cert not baked into KernelSU"
   log "PREFLIGHT PASS"
 }
 
 # ---------------------------------------------------------------- 7. 构建
 run_build() {
   local KR=$WORK/android13-5.15-227
-  local CL=$KR/prebuilts/clang/host/linux-x86/clang-r450784e/bin/clang
+  local CL=$WORK/clang-r450784e/bin/clang
   export PATH="$(dirname "$CL"):/usr/lib/llvm-18/bin:$PATH"
   mkdir -p "$WORK/ladder/V0-thin-baseline"
   ( cd "$KR" && HERMETIC_TOOLCHAIN=0 LTO=thin BUILD_CONFIG=common/build.config.gki.aarch64 \
