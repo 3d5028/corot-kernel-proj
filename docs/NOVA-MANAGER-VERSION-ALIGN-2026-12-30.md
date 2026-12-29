@@ -56,3 +56,50 @@ KernelSU 源码切 `main` 分支（uapi 7 / versionCode 35198）后重编内核�
 `/root/gki_defconfig.v2bak` 恢复原样（791 行，KASAN/KFENCE/UBSAN 均在），无残留编译进程。
 本机无阿里云凭据，**请在控制台释放实例（不是关机）**。产物在
 `/sdcard/Download/corot-5.15.227-fullLTO-v2-AnyKernel3.zip`、`/sdcard/Download/corot-5.15.227-fullLTO-v2-Image`。
+
+## 6. 【新】KSU 对齐的真正缺口：uapi 6 vs 7（2026-12-30 06:17）
+
+三个仓库随时可查（已拉到 `~/repos/`）：
+`corot-kernel-proj`（脚本/文档）、`GKI_KernelSU_SUSFS`（CI 剧本，dev）、`SukiSU-Nova`（KSU 源码，main）。
+
+| 项 | builtin 分支（CI 用它） | main 分支（管理器 get-manager 按它算） |
+|---|---|---|
+| `KERNEL_SU_UAPI_VERSION` | **6** | **7** |
+| 版本公式 | `30000+count-4001` → 30201 | `30000+count+996` → 35198 |
+| SUSFS | Kconfig 里 28 处（内置） | **0 处**（无 SUSFS） |
+
+后果（本机实测）：
+- CI 把 `KSU_VERSION` 钉成 35198 只改了**号**，uapi 还是 6 → 管理器装的 ksud 是 uapi 7 →
+  `ksud::init_event: UAPI version mismatch: kernel=6, ksud=7 ... skip on_post_fs_data`，
+  **整段 post-fs-data 被跳过，所有模块的脚本都不跑**（包括我挂的 version-spoof 模块）。
+- **version-spoof 的 uapi 绝对不能设 7**：设了之后连 `ksud post-fs-data` 自己都 mismatch 被跳，
+  反而把开机阶段全掐了（实测过）。所以 spoof 只设 `--version 35198 --full ...`，uapi 留 null。
+
+两条真正的对齐路线（都没实现，需要时间）：
+1. builtin 补 uapi 7 接口：uapi 7 = UID policy snapshot + event fd
+   （`KSU_IOCTL_GET_UID_POLICY_SNAPSHOT` / `..._EVENT_FD`，`kernel/policy/uid_policy.*`）。
+   不是改一个常量，要搬一整套 interface。
+2. main 加 SUSFS：susfs4ksu `10_enable_susfs_for_ksu.patch` 在 main 上 **5 个文件 hunk 冲突**
+   （kernel/core/init.c、feature/selinux_hide.c、hook/setuid_hook.c、runtime/ksud_integration.c、
+   selinux/rules.c）——需逐个手工改，改动量大。
+
+临时可用（已部署、已验证）：
+- `/data/adb/ksud` 锁为 uapi 6（`chattr +i`，副本在 `/data/adb/modules/ksu-version-spoof/ksud-uapi6`），
+  开机模块 `ksu-version-spoof` 的 post-fs-data.sh / service.sh 会自检 uapi 并把 version spoof 重新打上。
+
+## 7. 一步到位编译（拉到仓库就能编）
+
+`scripts/one_shot_build.sh`（已 push，2026-12-30）：
+```bash
+git clone https://github.com/3d5028/corot-kernel-proj.git && cd corot-kernel-proj
+bash scripts/one_shot_build.sh          # 全流程：apt → 源码 → 工具链 → KSU/SUSFS → 全功能 → LTO=full
+bash scripts/one_shot_build.sh preflight # 只做环境 + 预检（不编译）
+```
+硬事实（已确认，不再猜）：
+- 内核源码 227 镜像：`TapasKitchen/kernel_common-android13-5.15-lts` **分支 17**（SUBLEVEL=227）。
+  （aosp-mirror-neo/kernel_common 只有 194/197/206，没有 227）
+- KSU：`SukiSU-Nova` **builtin** 分支（带 SUSFS，uapi 6）。
+- 工具链：apt `clang-18`（软链为 `clang-r450784e` 目录名），已验证可编 full LTO 且可启动。
+- KPM 必须 `# CONFIG_KPM is not set`（否则 bootloop）。
+- 功能全开：BBG / BBRv3+IPSet+Qdisc+WG+CIFS / Re-Kernel / NoMount / SUSFS。
+- LTO=full 时 ld.lld 峰值 RSS 21.5GB → 8C32G 够（64G 富余）。
