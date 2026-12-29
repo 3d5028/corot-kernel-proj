@@ -27,6 +27,8 @@
 | `docs/DEPLOY-CHECKLIST.md` | 新 ECS 检查清单 |
 | `docs/upstream-sync.md` | 上游同步与“何时该重编”的判断规则 |
 | `docs/ladder-results.md` | V0~V4 实测记录（本次 ECS 跑的） |
+| `docs/ECS-FULL-LTO-2026-12-29.md` | ECS 上 **LTO=full 全功能** 构建记录（googlesource 不可达时的镜像清单与 7 个硬点） |
+| `docs/PERF-REPORT-2026-12-30.md` | **性能调研报告**（只读实测：sugov_ext/FPSGO/温控限频/MGLRU/KASAN-UBSAN 开销 + 不变砖前提的优先级） |
 | `docs/CREDENTIALS.md` | GitHub 凭证管理 |
 | `docs/tmp_ecs/` | 2026-12-29 ECS 部署现场导出的脚本与清单（只读存档） |
 
