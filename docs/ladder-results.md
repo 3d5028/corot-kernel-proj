@@ -10,7 +10,10 @@
 | V1-plus-bbg | 19:18:22 | 19:27:24 | 9.0 min | 同上 | 同上（**⚠️ 见下，BBG 当时其实没进去**） |
 | V2-plus-network | 19:27:24 | 19:41:59 | 14.6 min | 同上 | `CONFIG_TCP_CONG_BBR3=y` `CONFIG_DEFAULT_TCP_CONG="bbr3"`（BBRv3 补丁 hunk 全中） |
 | V3-plus-rekernel | 19:42:01 | 19:52:52 | 10.8 min | 同上 | `CONFIG_REKERNEL=y` `CONFIG_REKERNEL_NETWORK=y` |
-| V4-all-features-thin | 19:53 失败 → 20:05 修复后重启 | 20:14 进行中（LTO vmlinux.o） | — | 待完成 | 修复后 `.config` 已有 `CONFIG_BBG=y`、`CONFIG_NOMOUNT=y` |
+| V4-all-features-thin | 19:53 失败 → 20:05 修复后重启 | 20:16:24 | 11 min | Image 43M / Image.gz 19M / Image.lz4 22M | `CONFIG_BBG=y` `CONFIG_NOMOUNT=y` `CONFIG_REKERNEL=y` `CONFIG_TCP_CONG_BBR3=y` `CONFIG_DEFAULT_TCP_CONG="bbr3"` `CONFIG_LTO_CLANG_THIN=y` |
+
+**V4 是唯一一版 BBG + NoMount + Re-Kernel + BBRv3 + KSU/SUSFS 全都进 build（`out/.../common/.config` 实测 8 项全中）的包**；V0~V3 的 BBG 在 V1 以后虽然名义改了 defconfig，但因 setup.sh 跑错树，V1/V2/V3 的 Image 实际不含 BBG（`config-key.txt` 无 `CONFIG_BBG`）。
+V4 的 sha256：`Image` = `11dde6410008e404f149f09423fa669769a379bb436b7767269c7c88a70f6c1a`。
 
 V0 sha256：`Image` = `606db58c…`；V1 `034a1851…`；V2 `a22571d4…`（完整在 ECS `/root/build/ladder/V*/SHA256SUMS.txt`）。
 
