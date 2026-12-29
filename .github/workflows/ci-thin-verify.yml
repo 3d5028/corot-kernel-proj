@@ -14,8 +14,8 @@ name: corot thin-LTO verify
 #   的“证书烘焙”步骤必须有这三个 secret，否则快速失败。
 
 permissions:
-  contents: read
-  actions: read
+  contents: write
+  actions: write
 
 on:
   workflow_dispatch:
