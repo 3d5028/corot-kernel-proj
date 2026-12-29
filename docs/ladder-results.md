@@ -51,3 +51,20 @@ V0 sha256：`Image` = `606db58c…`；V1 `034a1851…`；V2 `a22571d4…`（完�
 | 关键成功步骤 | 编译内核 → 准备 Boot 镜像 → 构建 Boot 镜像 (Android 13+) → 上传 AnyKernel3 刷入包 |
 
 → **上游更新后直接重跑这条命令即可完成验证**，零本地准备。
+
+## ⚠️ 产物现状（2026-12-29 21:00，ECS 已释放）
+
+用户已释放 ECS 实例，`/root/build/ladder/V0..V4` 的 Image/Image.gz/Image.lz4 **全部丢失**（只存在 ECS 磁盘，未及时拷出）。
+
+仍在手的：
+- GitHub Actions artifact `SukiSU_kernel-android13-5.15-227-AnyKernel3`（run 52519854750，22MB，有效期至 2027-03-29）
+- 本地 `corot-kernel-work/artifacts/{ci-anykernel3.zip,stage4-anykernel3.zip}`（各 23M，内含 41M Image）
+- `/sdcard/Download/corot-boot_a-stage5-fullLTO.img`（64M，已刷机、可启动）、`corot-boot_a-stage4-backup.img`（64M）
+
+要重建 V4（全功能 thin），不再需要 ECS，直接跑 CI 四开关全开：
+```bash
+gh workflow run ci-thin-verify.yml --repo 3d5028/GKI_KernelSU_SUSFS \
+  -f sub_level=227 -f os_patch_level=lts \
+  -f use_bbg=true -f use_networking=true -f use_rekernel=true -f use_nomount=true
+```
+**教训：ECS 上产出任何 Image 都要先 `scp`/`tar` 回本地或上传 artifact，再释放实例。**
