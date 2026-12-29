@@ -1,0 +1,38 @@
+# 阶梯编译实测结果（2026-12-29，ECS 8核）
+
+> 环境：Ubuntu 22.04 ECS（阿里云），8 核，官方 **clang-r450784e (14.0.7)**，源码 `android13-5.15-lts / SUBLEVEL=227`，KernelSU=SukiSU(builtin) + SUSFS v2.4.0 + 证书烘焙。
+
+## 已完成的版本
+
+| 版本 | 开始 | 结束 | 耗时 | 产物 | 关键 config |
+|---|---|---|---|---|---|
+| V0-thin-baseline | 19:07:41 | 19:18:21 | 10.7 min | Image 41M / Image.gz 19M / Image.lz4 22M | `CONFIG_LTO_CLANG_THIN=y` `CONFIG_DEFAULT_TCP_CONG="cubic"` `CONFIG_KSU=y` `CONFIG_KSU_SUSFS=y` |
+| V1-plus-bbg | 19:18:22 | 19:27:24 | 9.0 min | 同上 | 同上（**⚠️ 见下，BBG 当时其实没进去**） |
+| V2-plus-network | 19:27:24 | 19:41:59 | 14.6 min | 同上 | `CONFIG_TCP_CONG_BBR3=y` `CONFIG_DEFAULT_TCP_CONG="bbr3"`（BBRv3 补丁 hunk 全中） |
+| V3-plus-rekernel | 19:42:01 | 19:52:52 | 10.8 min | 同上 | `CONFIG_REKERNEL=y` `CONFIG_REKERNEL_NETWORK=y` |
+| V4-all-features-thin | 19:53 失败 → 20:05 修复后重启 | 20:14 进行中（LTO vmlinux.o） | — | 待完成 | 修复后 `.config` 已有 `CONFIG_BBG=y`、`CONFIG_NOMOUNT=y` |
+
+V0 sha256：`Image` = `606db58c…`；V1 `034a1851…`；V2 `a22571d4…`（完整在 ECS `/root/build/ladder/V*/SHA256SUMS.txt`）。
+
+## 当晚两处真实失败（已修，脚本已改）
+
+1. **V1 的 BBG 名义“应用”了，实际没进内核**
+   - `setup.sh` 在 `$KR` 顶层执行；`$KR` 顶层是另一份 5.15.195 的树，`$KR/common` 完全没改。
+   - 证据：`common/security/` 无 `baseband-guard`、`common/.config` 无 `CONFIG_BBG`；但 `gki_defconfig` 有 `CONFIG_BBG=y`（只改 defconfig 不够，Kconfig 没 source 它）。
+   - 修复：在 **`$KR/common`** 下执行 setup.sh；去重 LSM default 里重复的 `baseband_guard`；验收 `COMMON/security/baseband-guard` 软链 + `source "security/baseband-guard/Kconfig"` 行。
+2. **V4 的 NoMount 第一步就失败**
+   - ECS 访问 `raw.githubusercontent.com` 被 reset；`curl -fsSL ... | bash` 拿到空脚本，报 `fs/nomount symlink missing`。
+   - 修复：`git clone --depth 1 -b dev https://github.com/maxsteeel/nomount` → `bash NoMount/kernel/setup.sh dev`；并 `cfg_set CONFIG_NOMOUNT y`。
+   - 同样的坑对 BBG 也成立 → 脚本改用 codeload tarball 里的 setup.sh（不依赖 raw）。
+
+## 观察
+
+- 8 核下 thin LTO 单版 9–15 分钟；阶梯全部 ~50–60 分钟（不含工具链下载）。
+- `strings Image | grep 'Linux version'` 抓到的是 `Linux version %s (%s)`（mkcompile 模板串），**不要**拿它当版本号；用 `dmesg`/`uname`。
+- 编译产物 `Image` 约 41M；`Image.gz` 19M、`Image.lz4` 22M。
+- 构建期间 `load average ≈ 9`（8 核跑满），磁盘 `/` 从 18G 用到 ~20G。
+
+## 本机（手机）已验收
+
+- stage5 Full LTO 包（Ubuntu clang 18 编）**可正常启动**：`5.15.227-android13-8-g8b79ce9d4644`，`Tue Dec 29 07:57:21 UTC 2026`，KSU `u:r:ksu:s0`，`lsmod` 418，A 槽，`verifiedbootstate=green`。
+- 运行时可调的（无需重编）：MGLRU `enabled=0x0000`（可写 1 打开）、zram `[lz4]`、`swappiness=100`、`sched_energy_aware=1`、TCP 仅 `reno cubic`（BBR 在 V2 才有）。

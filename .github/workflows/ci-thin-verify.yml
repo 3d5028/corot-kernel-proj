@@ -1,0 +1,93 @@
+name: corot thin-LTO verify
+
+# 用途：一键用 GitHub 托管 runner 做 thin LTO 内核验证（不占 ECS 计费）。
+# 真正干活的是同仓库（3d5028/GKI_KernelSU_SUSFS）的 build.yml —— 它固定在
+# LTO=thin（build.sh 分支）/ --lto=thin（bazel 分支），本文件只负责把 corot 的
+# 目标参数钉死并透传。
+#
+# 触发： Actions → corot thin-LTO verify → Run workflow，或
+#   gh workflow run ci-thin-verify.yml -f sub_level=227 -f os_patch_level=lts
+#
+# 结果：Actions run 页的 artifact（默认只上传 AnyKernel3.zip）；失败日志在
+#   *-Build-Logs artifact。
+# 注意：secrets（KEYSTORE/KEYSTORE_PASSWORD/KEY_ALIAS）来自本仓库；SukiSU 变体
+#   的“证书烘焙”步骤必须有这三个 secret，否则快速失败。
+
+permissions:
+  contents: read
+  actions: read
+
+on:
+  workflow_dispatch:
+    inputs:
+      sub_level:
+        description: "内核 sublevel（lts 分支下仅作命名；实际以 Makefile 为准）"
+        required: true
+        type: string
+        default: "227"
+      os_patch_level:
+        description: "分支补丁级别；lts = 跟随 android13-5.15-lts 最新"
+        required: true
+        type: choice
+        options:
+          - lts
+          - "2025-12"
+          - "2025-09"
+          - "2025-07"
+        default: "lts"
+      use_bbg:
+        description: "叠加 BBG 防格机（这一步在 ECS 上曾失败，CI 上是 raw 直连）"
+        required: false
+        type: boolean
+        default: false
+      use_networking:
+        description: "叠加网络增强 BBRv3 / IPSet / Qdisc / CIFS"
+        required: false
+        type: boolean
+        default: false
+      use_rekernel:
+        description: "叠加 Re-Kernel 内置驱动"
+        required: false
+        type: boolean
+        default: false
+      use_nomount:
+        description: "叠加 NoMount"
+        required: false
+        type: boolean
+        default: false
+      artifact_upload_mode:
+        description: "产物上传模式"
+        required: false
+        type: choice
+        options:
+          - "仅上传 AnyKernel3.zip"
+          - "上传全部"
+        default: "仅上传 AnyKernel3.zip"
+
+jobs:
+  verify:
+    # 只需改这一行即可切换构建剧本的仓库/分支
+    uses: 3d5028/GKI_KernelSU_SUSFS/.github/workflows/build.yml@dev
+    secrets: inherit
+    with:
+      android_version: "android13"
+      kernel_version: "5.15"
+      sub_level: ${{ inputs.sub_level }}
+      os_patch_level: ${{ inputs.os_patch_level }}
+      ksu_variant: "SukiSU"
+      ksu_mode: "关闭"
+      version: ""
+      build_time: ""
+      use_zram: true
+      use_bbg: ${{ inputs.use_bbg }}
+      use_kpm: "disabled (关闭)"
+      use_rekernel: ${{ inputs.use_rekernel }}
+      use_nomount: ${{ inputs.use_nomount }}
+      use_networking: ${{ inputs.use_networking }}
+      cve_2026_43499_patch: false
+      export_susfs_patches: false
+      enable_susfs: true
+      supp_op: false
+      droidspaces: "off"
+      droidspaces_ntsync: false
+      artifact_upload_mode: ${{ inputs.artifact_upload_mode }}
