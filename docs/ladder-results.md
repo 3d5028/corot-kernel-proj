@@ -39,3 +39,15 @@ V0 sha256：`Image` = `606db58c…`；V1 `034a1851…`；V2 `a22571d4…`（完�
 
 - stage5 Full LTO 包（Ubuntu clang 18 编）**可正常启动**：`5.15.227-android13-8-g8b79ce9d4644`，`Tue Dec 29 07:57:21 UTC 2026`，KSU `u:r:ksu:s0`，`lsmod` 418，A 槽，`verifiedbootstate=green`。
 - 运行时可调的（无需重编）：MGLRU `enabled=0x0000`（可写 1 打开）、zram `[lz4]`、`swappiness=100`、`sched_energy_aware=1`、TCP 仅 `reno cubic`（BBR 在 V2 才有）。
+
+## GitHub 托管 CI thin-LTO 验证（2026-12-29）
+
+| 项 | 值 |
+|---|---|
+| run | `52519854750`（`corot thin-LTO verify`，workflow_dispatch） |
+| 结果 | **success**，12:23:47 → 12:44:35 UTC ≈ **20.8 分钟** |
+| 输入 | android13 / 5.15 / 227 / lts，thin，SukiSU，KPM disabled，BBG/网络/ReKernel/NoMount = false |
+| 产物 | artifact `SukiSU_kernel-android13-5.15-227-AnyKernel3`，22 MB（仅 AnyKernel3.zip） |
+| 关键成功步骤 | 编译内核 → 准备 Boot 镜像 → 构建 Boot 镜像 (Android 13+) → 上传 AnyKernel3 刷入包 |
+
+→ **上游更新后直接重跑这条命令即可完成验证**，零本地准备。

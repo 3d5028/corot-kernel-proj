@@ -56,3 +56,8 @@ CI 超时上限：`build.yml` 里 `timeout-minutes: 210`。github hosted 单 job
 4. 工具链：`clang-r450784e` 走稀疏克隆 + `fetch_lfs_par.py`（4 个 LFS 大文件 ~580MB，ECS 实测需要重续才不会白跑）。
 
 所以：上游更新后**优先用 CI（零本地准备）；只有要大改/多版阶梯时再上 ECS，并按上面的清单逐项确认**。
+
+## 已证实的 CI 实测（2026-12-29）
+
+run `52519854750` **success**，约 20.8 分钟，产物 `SukiSU_kernel-android13-5.15-227-AnyKernel3`（22MB）。
+所以“上游更新后先跑一次 CI 验证”这条路是经过实测的，不是纸面推演。
