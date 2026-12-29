@@ -68,7 +68,12 @@ jobs:
   verify:
     # 只需改这一行即可切换构建剧本的仓库/分支
     uses: 3d5028/GKI_KernelSU_SUSFS/.github/workflows/build.yml@dev
-    secrets: inherit
+    # 跨仓库调用不能用 secrets: inherit，必须显式映射（值是本仓库的 secret）。
+    secrets:
+      KEYSTORE: ${{ secrets.KEYSTORE }}
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
     with:
       android_version: "android13"
       kernel_version: "5.15"
