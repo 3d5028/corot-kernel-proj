@@ -52,6 +52,20 @@ V0 sha256：`Image` = `606db58c…`；V1 `034a1851…`；V2 `a22571d4…`（完�
 
 → **上游更新后直接重跑这条命令即可完成验证**，零本地准备。
 
+## ✅ 产物已重建（2026-12-29 21:47，CI 重编）
+
+ECD 释放后丢失的 V0–V4 已由 GitHub Actions 重新编出并拉回本地：
+
+| 本地文件 | 来源 run | 开关 |
+|---|---|---|
+| `artifacts/final/v1-bbg-AnyKernel3.zip` | 52527375209 | use_bbg |
+| `artifacts/final/v2-network-AnyKernel3.zip` | 52527393391 | use_networking |
+| `artifacts/final/v3-rekernel-AnyKernel3.zip` | 52527411778 | use_rekernel |
+| `artifacts/final/v4-all-AnyKernel3.zip` | 52526449754 | 四开关全开 |
+| `artifacts/ci-anykernel3.zip` | 52519854750 | 基线（≈V0） |
+
+每个版本另有 `final/vN-boot.img`（64M）、`Image` 在 AnyKernel3.zip 内部。
+
 ## ⚠️ 产物现状（2026-12-29 21:00，ECS 已释放）
 
 用户已释放 ECS 实例，`/root/build/ladder/V0..V4` 的 Image/Image.gz/Image.lz4 **全部丢失**（只存在 ECS 磁盘，未及时拷出）。
