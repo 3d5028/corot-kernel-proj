@@ -163,6 +163,21 @@ fetch_ksu() {
       bash "$WS/scripts/susfs_fixes/apply.sh" ) >>"$LOGS/ksu.log" 2>&1 \
     || die "SUSFS 补丁应用失败（看 $LOGS/ksu.log）"
   log "KSU + SUSFS OK"
+  # ---- KSU uapi 7 对齐（Nova 管理器 v3.0.1 / 35198 需要 uapi 7）----
+  # 上游 builtin 分支只有 uapi 6；main 分支才有 uapi 7（uid_policy）。
+  # 这里给 KSU 源码树打移植补丁（可重入；已在树中则跳过）。
+  local KSUD="$K/drivers/kernelsu"
+  local U7P="$WS/kernel_patches/ksu-uapi7-uid-policy.patch"
+  if [ -f "$U7P" ]; then
+    if grep -q 'KERNEL_SU_UAPI_VERSION, 7' "$KSUD/include/uapi/supercall.h" 2>/dev/null; then
+      log "  KSU uapi 7 已在树中，跳过"
+    else
+      ( cd "$KSUD" && patch -p1 --forward < "$U7P" ) >>"$LOGS/ksu.log" 2>&1 || die "KSU uapi 7 补丁应用失败（看 $LOGS/ksu.log）"
+      log "  KSU uapi 7 补丁 OK"
+    fi
+  else
+    log "WARN: $U7P 不存在，KSU 仍为 uapi 6（Nova 管理器会报需更新内核）"
+  fi
   # 2026-12-30 已撤回：zram lz4 增强把 lib/lz4 换成 LZ4 v1.10 + lz4armv8 汇编，
   # 改了 9 个 KMI 符号的 CRC -> mifs(built-in) disagrees -> bootloop。
   # 实测收益为 0（压缩率打平、解压无显著差异），保留上游 lib/lz4。

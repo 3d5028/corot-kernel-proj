@@ -103,3 +103,28 @@ bash scripts/one_shot_build.sh preflight # 只做环境 + 预检（不编译）
 - KPM 必须 `# CONFIG_KPM is not set`（否则 bootloop）。
 - 功能全开：BBG / BBRv3+IPSet+Qdisc+WG+CIFS / Re-Kernel / NoMount / SUSFS。
 - LTO=full 时 ld.lld 峰值 RSS 21.5GB → 8C32G 够（64G 富余）。
+
+---
+
+## 8. 【已落地 2026-12-30 13:33】uapi 7 真对齐（不再靠 spoof）
+
+重编 full LTO 后，KSU 源码树（builtin，SUSFS 在位）里移植了 main 的 uid_policy：
+
+- `include/uapi/supercall.h`：`KERNEL_SU_UAPI_VERSION` 6 → **7**，追加
+  `ksu_uid_policy` / `ksu_get_uid_policy_snapshot_cmd` / `ksu_get_uid_policy_event_fd_cmd` /
+  `ksu_uid_policy_event` 结构与 `KSU_IOCTL_GET_UID_POLICY_SNAPSHOT`(24) / `..._EVENT_FD`(25)。
+- 新增 `policy/uid_policy.c` / `.h`；`ksu_main.c` 里 `#include "policy/uid_policy.c"`（在 allowlist.c 之前）。
+- `policy/allowlist.c`：新增 uid_policy 辅助函数 + `ksu_get_uid_policy_snapshot()`，
+  `allowlist_mutex` 复用 `ksu_uid_policy_mutex`，profile 变更时 `ksu_uid_policy_changed()`/`notify()`。
+- `supercall/dispatch.c`：注册两个 ioctl handler（`manager_or_root`）。
+- `Makefile`：`VERSION_OFFSET 4001→996`、公式 `-` → `+`，
+  `LOCAL_COUNT := 4202`（钉死，避免 curl 拉 GitHub API 失败时算出错值）→ **`30000+4202+996 = 35198`**。
+
+构建日志实录（13:39）：`-- SukiSU-Nova version: 35198 [v3.0.0-4bec532d@builtin]`。
+`System.map` 含 9 个 `ksu_uid_policy` / `ksu_get_uid_policy` 符号。
+
+补丁固化：`kernel_patches/ksu-uapi7-uid-policy.patch`（403 行），
+`scripts/one_shot_build.sh` 的 `KSU + SUSFS OK` 之后自动 apply（可重入）。
+因此 `version-spoof` 模块不再是必须（可 `version-spoof reset` 回到真实 35198 / uapi 7）。
+
+仍：KPM 依旧 `# CONFIG_KPM is not set`，KPM 相关 ioctl 仍不可用。
