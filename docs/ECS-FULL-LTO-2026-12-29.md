@@ -34,8 +34,9 @@
 ```bash
 KR=/root/build/android13-5.15-227; K=$KR/common; WS=/root/WS
 
-# 0) 依赖 + clang-18
-apt-get install -y bc bison build-essential ccache cpio flex gawk gzip jq libelf-dev \
+# 0) 依赖 + clang-18（注意本机 pahole 来自 dwarves，缺它 BTF 生成必挂；
+#    Ubuntu 24.04 的 clang-18 没有 /usr/bin/clang，one_shot_build.sh 已自动软链到 /usr/local/bin/clang）
+apt-get install -y bc bison build-essential ccache cpio dwarves flex gawk gzip jq libelf-dev \
   libncurses-dev libssl-dev python3 python3-magic unzip zip zstd curl wget git ca-certificates clang-18 lld-18
 
 # 1) 工具链（镜像）

@@ -78,7 +78,7 @@ git_try() {
 apt_install() {
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq >>"$LOGS/apt.log" 2>&1 || die "apt-get update 失败（看 $LOGS/apt.log）"
-  local pkgs=(bc bison build-essential ccache cpio flex gawk gzip jq libelf-dev
+  local pkgs=(bc bison build-essential ccache cpio dwarves flex gawk gzip jq libelf-dev lz4
               libncurses-dev libssl-dev python3 python3-magic unzip zip zstd
               curl wget git ca-certificates patch)
   local clang_pkg
@@ -88,7 +88,7 @@ apt_install() {
   # Ubuntu 24.04 的 clang-18 包只提供 `clang-18`，没有无版本号的 `clang`；
   # 内核 build.sh 需要 `clang`，所以补一条软链到 /usr/local/bin。
   local c path
-  for c in clang ld.lld ccache zip python3 git curl patch; do
+  for c in clang ld.lld ccache zip python3 git curl patch pahole; do
     if ! command -v "$c" >/dev/null; then
       path=$(ls /usr/bin/$c-18 /usr/bin/$c-14 2>/dev/null | head -1 || true)
       [ -n "$path" ] && ln -sfn "$path" "/usr/local/bin/$c"
@@ -148,7 +148,7 @@ fetch_ksu() {
     "https://github.com/SukiSU-Nova/SukiSU-Nova.git"
   ( cd "$K/drivers"
     [ -e kernelsu ] || ln -sfn "$(realpath --relative-to="$K/drivers" "$KR/KernelSU/kernel")" kernelsu
-    grep -q kernelsu Makefile || printf '\nobj-$(CONFIG_KSU) += kernelsu\n' >> Makefile
+    grep -q 'kernelsu/' Makefile || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> Makefile
     grep -q 'drivers/kernelsu/Kconfig' Kconfig || sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' Kconfig
   ) >>"$LOGS/ksu.log" 2>&1 || die "KernelSU 挂到 drivers/ 失败"
   grep -q 'kernelsu' "$K/drivers/Makefile" || die "drivers/Makefile 未含 kernelsu"
@@ -228,8 +228,13 @@ apply_all_features() {
   # BBG 防格机
   [ -d "$WORK/bbg/.git" ] || git_try BBG "$WORK/bbg" main "https://github.com/vc-teahouse/Baseband-guard.git"
   [ -f "$WORK/bbg/setup.sh" ] || die "BBG setup.sh 缺失"
-  ( cd "$K" && bash "$WORK/bbg/setup.sh" ) >>"$LOGS/feat.log" 2>&1 \
-    || die "BBG setup.sh 失败（看 $LOGS/feat.log）"
+  # setup.sh 内含 git pull（网络 135s 超时），已进树就不再跑
+  if [ -e "$K/security/baseband-guard" ]; then
+    log "  BBG 已在树中，跳过 setup.sh"
+  else
+    ( cd "$K" && bash "$WORK/bbg/setup.sh" ) >>"$LOGS/feat.log" 2>&1 \
+      || die "BBG setup.sh 失败（看 $LOGS/feat.log）"
+  fi
   [ -e "$K/security/baseband-guard" ] || die "BBG 未进树（$K/security/baseband-guard 不存在）"
   sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/selinux/selinux,baseband_guard/ } }' "$K/security/Kconfig"
   cfg_set CONFIG_BBG y
@@ -282,8 +287,13 @@ apply_all_features() {
   log "  Re-Kernel OK"
   # NoMount
   [ -d "$K/NoMount/.git" ] || git_try NOMOUNT "$K/NoMount" dev "https://github.com/maxsteeel/nomount"
-  ( cd "$K" && bash "$K/NoMount/kernel/setup.sh" dev ) >>"$LOGS/feat.log" 2>&1 \
-    || die "NoMount setup.sh 失败（看 $LOGS/feat.log）"
+  # setup.sh 内含 git pull；软链已在就不再跑
+  if [ -L "$K/fs/nomount" ]; then
+    log "  NoMount 已在树中，跳过 setup.sh"
+  else
+    ( cd "$K" && bash "$K/NoMount/kernel/setup.sh" dev ) >>"$LOGS/feat.log" 2>&1 \
+      || die "NoMount setup.sh 失败（看 $LOGS/feat.log）"
+  fi
   [ -L "$K/fs/nomount" ] || die "NoMount 未进树（$K/fs/nomount 软链缺失）"
   cfg_set CONFIG_NOMOUNT y
   log "  NoMount OK"
@@ -321,7 +331,12 @@ run_build() {
   local clang_bin; clang_bin=$(command -v clang)
   local blog=$OUT/build-$LTO.log
   log "开始编译 LTO=$LTO（宿主 $(nproc) 核，日志 $blog）"
+  # build.sh 依赖 prebuilts/build-tools 里的 soong_zip 等工具在 PATH 上
+  local btbin="$KR/prebuilts/build-tools/linux-x86/bin"
+  [ -d "$btbin" ] || btbin="$WORK/kbt/linux-x86/bin"
+  [ -d "$btbin" ] || die "找不到 build-tools bin目录"
   ( cd "$KR" && HERMETIC_TOOLCHAIN=0 \
+      PATH="$btbin:$PATH" \
       LTO="$LTO" BUILD_CONFIG=common/build.config.gki.aarch64 \
       CC="ccache $clang_bin" \
       KBUILD_BUILD_TIMESTAMP="$(date -u '+%a %b %d %T UTC %Y')" \
