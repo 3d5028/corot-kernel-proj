@@ -163,11 +163,9 @@ fetch_ksu() {
       bash "$WS/scripts/susfs_fixes/apply.sh" ) >>"$LOGS/ksu.log" 2>&1 \
     || die "SUSFS 补丁应用失败（看 $LOGS/ksu.log）"
   log "KSU + SUSFS OK"
-  if [ -d "$WS/zram/lz4" ]; then
-    ( cd "$K" && cp -r "$WS/zram/lz4/." lib/lz4/ && cp -r "$WS/zram/include/linux/." include/linux/ \
-      && bash "$WS/zram/apply_lz4_neon.sh" ) >>"$LOGS/ksu.log" 2>&1 \
-      || die "zram lz4 增强失败（看 $LOGS/ksu.log）"
-  fi
+  # 2026-12-30 已撤回：zram lz4 增强把 lib/lz4 换成 LZ4 v1.10 + lz4armv8 汇编，
+  # 改了 9 个 KMI 符号的 CRC -> mifs(built-in) disagrees -> bootloop。
+  # 实测收益为 0（压缩率打平、解压无显著差异），保留上游 lib/lz4。
 }
 
 # ------------------------------------------------ 4. 写入签名证书（apk_sign.c 内置签名表）
