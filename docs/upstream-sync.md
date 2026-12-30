@@ -77,11 +77,21 @@ SukiSU-Nova → BakaSU (Ephemera42): main 177b014 12-27（更新最快），SUSF
 
 | 特性 | builtin | builtin-new | main | BakaSU |
 |---|---|---|---|---|
-| SUSFS Kconfig | 28 | 38 | 0(需patch,5文件冲突) | 33 |
-| avc_spoof 10003 | ✗ | ✓ | ✓ | ✗ |
-| module_blacklist/uts_spoof | ✗ | ✓ | ✓ | ✓ |
-| uid_policy | 手工补丁 | ✗ | ✓ | ✓ |
-| 原生 uapi | 6 | 6 | 7 | 7 |
+| SUSFS 配置项数（`^config *SUSFS`） | 11 | 12 | 0(需patch) | 11 |
+| SUSFS 相关文件数（kernel/ 树内） | 21 | 27 | 0 | 17 |
+| avc_spoof 10003（`feature/avc_spoof.c`） | ✗ | ✓ | ✓ | ✗ |
+| module_blacklist / uts_spoof | ✗ | ✓ | ✓ | ✓ |
+| uid_policy（`policy/uid_policy.c`） | ✗（靠手工补丁） | ✗ | ✓ | ✓ |
+| 原生 uapi（`uapi/supercall.h`） | 6 | 6 | 7 | 7 |
+| KPM Kconfig 默认 | n | n | **y** | 无该选项 |
+
+> 2026-12-30 复核修正：原先记的「SUSFS Kconfig 28 / 38 / 33」用 5 种口径
+> （kernel/Kconfig 行、全 Kconfig 行、kernel 树文件数、仓库文件数、`^config` 项数）
+> 都复现不出来，已替换为上表两种可复现口径并注明测量方式。定性结论不变：
+> builtin-new 的 SUSFS 覆盖多于 builtin，main/dev 完全无 SUSFS。
+> 另注意 uapi 声明位置各分支不同（builtin 用 `DECLARE(...,6)`、
+> builtin-new 用 `#define ... 6`、main/dev/BakaSU 用 `static const __u32 ... = 7/6`），
+> 且 main/dev/BakaSU 的在仓库顶层 `uapi/supercall.h`，只在 `kernel/` 下 grep 会漏。
 
 注意：`kernel_patches/ksu-uapi7-uid-policy.patch` 是按 builtin 形态写的（ksu_main.c 等），
 在 builtin-new 上 dry-run 有 4 处冲突（文件改名 ksu.c、上下文漂移），换基座需先重写补丁。
@@ -232,3 +242,16 @@ su -c 'dd if=/dev/block/by-name/boot_a of=/sdcard/Download/boot_a-backup-$(date 
 #    预期：能正常开机；ksud kpm list 仍 os error 95（因为没 KP）
 ```
 注意：thin 产物只用于验证「KPM=y 不破坏构建与启动」，成品仍需 ECS full LTO。
+### 6.8 仓库/上游现状快照（2026-12-30 21:00 +08 实测）
+
+| 项 | 实测值 |
+|---|---|
+| `3d5028/corot-kernel-proj` | `main` @ `236a87c`，34 提交，全量克隆，dirty=0，与 origin 一致 |
+| `3d5028/GKI_KernelSU_SUSFS` | `dev` @ `fe69cc7f`，1549 提交，全量，dirty=0；vs `zzh20188/dev` **behind=0 / ahead=23**，merge-base=`52c4d421`(12-25) |
+| `3d5028/SukiSU-Nova` | `main` @ `0c054442`，4210 提交，全量，dirty=0；vs `upstream/main` **behind=0 / ahead=8** |
+| Nova fork 的 builtin / builtin-new / dev / weblate | 与上游**逐字节相同**（同 SHA），未改动 |
+| zzh 上游分支全貌 | 20 个分支；活跃线只有 `dev`(52c4d421, 12-25)；`stable` 是陈旧线（tip 2025-06-11，独有 4 提交全是 `Update gki-kernel.yml`），无跟价值 |
+| KernelSU 基座（CI 与 ECS 共同钉住） | `4bec532dd4`（builtin，11-16）；上游与 fork 该分支 tip 一致 |
+| 今日 CI 冒烟 4 次 | `52745540100` fail（抓到 CI/ECS 源码分歧）→ `52746759880` fail（我的断言路径写错）→ **`52748135500` success（22m12s，KPM=off 全开）** → **`52752616858` success（KPM=on 全开）** |
+| KPM=on 真生效证据 | 日志含 `KPM 功能: enabled (开启)`、`echo CONFIG_KPM=y >> DEFCONFIG`、KSU 侧 `-- KPM is enabled` |
+| 12-29 旧冒烟 | `52519854750` success（本文档前述，已复核确实存在） |
