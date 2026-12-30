@@ -21,16 +21,25 @@ LTO=${LTO:-thin}
 LOGS=$WORK/logs
 OUT=${OUT:-$WORK/out}
 mkdir -p "$LOGS" "$OUT"
+# 探针结果（scripts/probe_env.sh 在 ECS 实网生成）：优先用已确认可达的一边
+[ -f "$WORK/env.cache" ] && . "$WORK/env.cache"
 
 log() { echo "[$(date '+%F %T')] $*"; }
 die() { log "FATAL: $*"; exit 1; }
 trap 'rc=$?; [ $rc -ne 0 ] || exit 0; log "FATAL: 命令失败 (line $LINENO, rc=$rc): $BASH_COMMAND"; exit $rc' ERR
 
-# fetch_url <输出文件> <URL...>  按顺序尝试，第一个成功的生效；全失败→die
+# fetch_url <KEY> <输出文件> <URL...>
+#   顺序：env.cache 里探针选中的 <KEY>_URL（若存在）→ 给定的官方 → 镜像。
+#   任一个成功即止；全失败立刻 die。
 fetch_url() {
-  local out=$1; shift
+  local key=$1 out=$2; shift 2
+  local cachevar="${key}_URL"
+  local cached="${!cachevar:-}"
+  local urls=()
+  [ -n "$cached" ] && urls+=("$cached")
+  urls+=("$@")
   local url err=""
-  for url in "$@"; do
+  for url in "${urls[@]}"; do
     log "  GET $url"
     if timeout 1800 curl -fSL --connect-timeout 10 --retry 2 --retry-delay 2 \
          --speed-time 60 --speed-limit 1024 -o "$out.part" "$url" 2>"$LOGS/curl.err"; then
@@ -40,15 +49,19 @@ fetch_url() {
     rm -f "$out.part"
     log "    失败: $err"
   done
-  die "全部 URL 下载失败: $out （最后错误: $err）"
+  die "全部 URL 下载失败: $out（最后错误: $err）"
 }
 
-# git_try <目标目录> <分支> <仓库URL...>
+# git_try <KEY> <目标目录> <分支> <仓库URL...>
 git_try() {
-  local dst=$1; shift
-  local br=$1; shift
+  local key=$1 dst=$2 br=$3; shift 3
+  local cachevar="${key}_URL"
+  local cached="${!cachevar:-}"
+  local urls=()
+  [ -n "$cached" ] && urls+=("$cached")
+  urls+=("$@")
   local url err=""
-  for url in "$@"; do
+  for url in "${urls[@]}"; do
     log "  CLONE $url ($br)"
     rm -rf "$dst"
     if timeout 900 git clone --depth 1 -b "$br" "$url" "$dst" >>"$LOGS/git.log" 2>&1; then
@@ -57,7 +70,7 @@ git_try() {
     err="$(tail -2 "$LOGS/git.log" 2>/dev/null | tr '\n' ' ')"
     log "    失败: $err"
   done
-  die "全部仓库克隆失败: $dst ($br)"
+  die "全部仓库克隆失败: $dst ($br)（最后错误: $err）"
 }
 
 # ---------------------------------------------------------------- 0. apt
@@ -86,7 +99,7 @@ fetch_source() {
   mkdir -p "$K"
   local tgz=$WORK/common-227.tar.gz
   if [ ! -s "$tgz" ]; then
-    fetch_url "$tgz" \
+    fetch_url KERNEL_TARBALL "$tgz" \
       "https://android.googlesource.com/kernel/common/+archive/refs/heads/android13-5.15-lts.tar.gz" \
       "https://codeload.github.com/TapasKitchen/kernel_common-android13-5.15-lts/tar.gz/refs/heads/17"
   fi
@@ -98,13 +111,13 @@ fetch_source() {
 # ---------------------------------------------------------------- 2. build 脚本 + build-tools
 fetch_buildsys() {
   if [ ! -f "$KR/build/build.sh" ]; then
-    git_try "$WORK/kbuild" master-kernel-build-2022 \
+    git_try KERNEL_BUILD "$WORK/kbuild" master-kernel-build-2022 \
       "https://android.googlesource.com/kernel/prebuilts/build" \
       "https://github.com/aosp-mirror-neo/kernel_build"
     mkdir -p "$KR/build"; cp -a "$WORK/kbuild/." "$KR/build/"
   fi
   if [ ! -e "$KR/prebuilts/build-tools" ]; then
-    git_try "$WORK/kbt" master-kernel-build-2022 \
+    git_try BUILD_TOOLS "$WORK/kbt" master-kernel-build-2022 \
       "https://android.googlesource.com/kernel/prebuilts/build-tools" \
       "https://github.com/aosp-mirror-neo/kernel_prebuilts_build-tools"
     mkdir -p "$KR/prebuilts"
@@ -121,10 +134,10 @@ fetch_buildsys() {
 
 # ---------------------------------------------------------------- 3. KSU + SUSFS + 补丁仓
 fetch_ksu() {
-  [ -d "$WS/.git" ] || git_try "$WS" dev "https://github.com/3d5028/GKI_KernelSU_SUSFS.git"
-  [ -d "$WS/kernel_patches" ] || git_try "$WS/kernel_patches" main \
+  [ -d "$WS/.git" ] || git_try KSUSUSFS "$WS" dev "https://github.com/3d5028/GKI_KernelSU_SUSFS.git"
+  [ -d "$WS/kernel_patches" ] || git_try KERNEL_PATCHES "$WS/kernel_patches" main \
     "https://github.com/WildKernels/kernel_patches.git"
-  [ -d "$KR/KernelSU" ] || git_try "$KR/KernelSU" builtin \
+  [ -d "$KR/KernelSU" ] || git_try KSU_BUILTIN "$KR/KernelSU" builtin \
     "https://github.com/SukiSU-Nova/SukiSU-Nova.git"
   ( cd "$K/drivers"
     [ -e kernelsu ] || ln -sfn "$(realpath --relative-to="$K/drivers" "$KR/KernelSU/kernel")" kernelsu
@@ -133,7 +146,7 @@ fetch_ksu() {
   ) >>"$LOGS/ksu.log" 2>&1 || die "KernelSU 挂到 drivers/ 失败"
   grep -q 'kernelsu' "$K/drivers/Makefile" || die "drivers/Makefile 未含 kernelsu"
   if [ ! -d "$WS/susfs4ksu" ]; then
-    git_try "$WS/susfs4ksu" gki-android13-5.15 \
+    git_try SUSFS4KSU "$WS/susfs4ksu" gki-android13-5.15 \
       "https://gitlab.com/simonpunk/susfs4ksu.git" \
       "https://github.com/simonpunk/susfs4ksu.git"
   fi
@@ -207,7 +220,7 @@ fix_build_cfg() {
 apply_all_features() {
   log "应用功能全开..."
   # BBG 防格机
-  [ -d "$WORK/bbg/.git" ] || git_try "$WORK/bbg" main "https://github.com/vc-teahouse/Baseband-guard.git"
+  [ -d "$WORK/bbg/.git" ] || git_try BBG "$WORK/bbg" main "https://github.com/vc-teahouse/Baseband-guard.git"
   [ -f "$WORK/bbg/setup.sh" ] || die "BBG setup.sh 缺失"
   ( cd "$K" && bash "$WORK/bbg/setup.sh" ) >>"$LOGS/feat.log" 2>&1 \
     || die "BBG setup.sh 失败（看 $LOGS/feat.log）"
@@ -242,7 +255,7 @@ apply_all_features() {
   cfg_set CONFIG_IP_SET_MAX 65534
   cfg_set CONFIG_TCP_CONG_BBR3 y; cfg_set CONFIG_DEFAULT_BBR3 y; cfg_set CONFIG_DEFAULT_TCP_CONG '"bbr3"'
   # Re-Kernel
-  [ -d "$WORK/rekernel/.git" ] || git_try "$WORK/rekernel" main "https://github.com/Sakion-Team/Re-Kernel.git"
+  [ -d "$WORK/rekernel/.git" ] || git_try REKERNEL "$WORK/rekernel" main "https://github.com/Sakion-Team/Re-Kernel.git"
   rm -rf "$K/drivers/rekernel"; mkdir -p "$K/drivers/rekernel"
   cp -a "$WORK/rekernel/LKM-Source/." "$K/drivers/rekernel/" || die "Re-Kernel 源码拷贝失败"
   sed -i 's/^obj-m := rekernel\.o$/obj-$(CONFIG_REKERNEL) += rekernel.o/' "$K/drivers/rekernel/Makefile"
@@ -254,7 +267,7 @@ apply_all_features() {
   cfg_set CONFIG_REKERNEL y; cfg_set CONFIG_REKERNEL_NETWORK y
   log "  Re-Kernel OK"
   # NoMount
-  [ -d "$K/NoMount/.git" ] || git_try "$K/NoMount" dev "https://github.com/maxsteeel/nomount"
+  [ -d "$K/NoMount/.git" ] || git_try NOMOUNT "$K/NoMount" dev "https://github.com/maxsteeel/nomount"
   ( cd "$K" && bash "$K/NoMount/kernel/setup.sh" dev ) >>"$LOGS/feat.log" 2>&1 \
     || die "NoMount setup.sh 失败（看 $LOGS/feat.log）"
   [ -L "$K/fs/nomount" ] || die "NoMount 未进树（$K/fs/nomount 软链缺失）"
