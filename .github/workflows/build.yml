@@ -634,6 +634,35 @@ jobs:
             echo "KSU_LATEST_COMMIT_DATE=未知" >> $GITHUB_ENV
           fi
 
+      # 冒烟测试实测到的问题（run 52745540100）：Nova 的 setup.sh 克隆的是私有站
+      # git.nya.shirkneko.top:20003/shirkneko/SukiSU，其 builtin 分支已是 main 布局
+      # （ksu.c + 已有 policy/uid_policy.c，提交日期 12-17），与 GitHub 上
+      # SukiSU-Nova/SukiSU-Nova builtin（4bec532d，ksu_main.c 布局、uapi 6）不同一棵树；
+      # 而 ECS 侧 one_shot_build.sh 直接 clone GitHub builtin。两端源码不一致 -> 产物不可对账。
+      # 这里强制把 KernelSU 钉到我们的 fork 提交（GitHub 可达、内容已校验），
+      # setup.sh 的 `|| echo "[-] Checkout default branch"` 会在失败时静默回落，故必须自行断言 HEAD。
+      - name: 对齐 corot KernelSU 固定提交（与 ECS 同源）
+        if: inputs.ksu_variant == 'SukiSU' && inputs.ksu_mode != '禁用KSU'
+        working-directory: ${{ env.KERNEL_ROOT }}/KernelSU
+        run: |
+          set -euo pipefail
+          COROT_KSU_SHA=${COROT_KSU_SHA:-4bec532dd447e2852aa8932afa768255350c103a}
+          COROT_KSU_REPO=https://github.com/3d5028/SukiSU-Nova.git
+          if ! git cat-file -e "${COROT_KSU_SHA}^{commit}" 2>/dev/null; then
+            git remote remove corot 2>/dev/null || true
+            git remote add corot "$COROT_KSU_REPO"
+            timeout 600 git fetch --no-tags corot builtin || true
+            git cat-file -e "${COROT_KSU_SHA}^{commit}" \
+              || { echo "::error::本地仓库中找不到 corot 固定提交 $COROT_KSU_SHA（fork 的 builtin 分支可能被移动）"; exit 1; }
+          fi
+          git checkout --detach "$COROT_KSU_SHA" >/dev/null
+          HEAD_NOW=$(git rev-parse HEAD)
+          [ "$HEAD_NOW" = "$COROT_KSU_SHA" ] \
+            || { echo "::error::KernelSU HEAD=$HEAD_NOW 与固定提交不符"; exit 1; }
+          test -f ksu_main.c \
+            || { echo "::error::不是预期的 builtin(旧布局) 树：缺 ksu_main.c"; exit 1; }
+          echo "[+] KernelSU 已对齐 corot 固定提交: $HEAD_NOW"
+
       # 与 ECS one_shot_build.sh 保持同一流程：给 SukiSU builtin 内核树打 uapi 7 /
       # uid_policy 移植补丁（上游 builtin 分支只有 uapi 6，Nova 管理器 v3.0.1 需 uapi 7）。
       # 补丁唯一真源在 3d5028/corot-kernel-proj/kernel_patches/，两侧拉同一份，避免漂移。
@@ -648,6 +677,11 @@ jobs:
             echo "uapi 7 已在树中，跳过补丁"
             exit 0
           fi
+          # 本补丁按 GitHub builtin 旧布局编写；若树已是 main 布局（自带 uid_policy），
+          # 说明上一步钉提交未生效，直接报错而不是打出半套补丁。
+          test -f ksu_main.c \
+            || { echo "::error::KernelSU 树布局与补丁不匹配（缺 ksu_main.c），终止"; exit 1; }
+          test -f policy/uid_policy.c && { echo "::error::树中已有 policy/uid_policy.c，补丁不适用"; exit 1; } || true
           # 内容指纹：与 corot-kernel-proj 提交同步更新；不一致直接失败，避免静默换补丁
           PATCH_SHA256=87f00079a2f8ed4729f3402a9acfc87b8fd3cb35fc32b5aced06e241d56e5bb2
           curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors --connect-timeout 30 \

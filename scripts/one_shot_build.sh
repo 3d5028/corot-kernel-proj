@@ -20,6 +20,7 @@ K=$KR/common
 WS=$WORK/GKI_KernelSU_SUSFS
 LTO=${LTO:-thin}
 CVE=${CVE:-1}   # 1=打 CVE-2026-43499/53163 修复链（与 CI 默认一致），0=跳过
+KSU_SHA=${KSU_SHA:-4bec532dd447e2852aa8932afa768255350c103a}   # 与 CI「对齐 corot KernelSU 固定提交」同值；置空则不钉
 LOGS=$WORK/logs
 OUT=${OUT:-$WORK/out}
 mkdir -p "$LOGS" "$OUT"
@@ -145,8 +146,24 @@ fetch_ksu() {
   [ -d "$WS/.git" ] || git_try KSUSUSFS "$WS" dev "https://github.com/3d5028/GKI_KernelSU_SUSFS.git"
   [ -d "$WS/kernel_patches" ] || git_try KERNEL_PATCHES "$WS/kernel_patches" main \
     "https://github.com/WildKernels/kernel_patches.git"
+  # 先从我们的 fork 克隆 builtin（内容与上游一致且不会被上游移动），失败再回落上游。
   [ -d "$KR/KernelSU" ] || git_try KSU_BUILTIN "$KR/KernelSU" builtin \
+    "https://github.com/3d5028/SukiSU-Nova.git" \
     "https://github.com/SukiSU-Nova/SukiSU-Nova.git"
+  # 钉死到与 CI 同一提交，避免上游移动 builtin 分支后两端漂移
+  # （CI 步骤「对齐 corot KernelSU 固定提交」使用相同 SHA）。
+  if [ -n "${KSU_SHA:-}" ]; then
+    ( cd "$KR/KernelSU"
+      if [ "$(git rev-parse HEAD)" != "$KSU_SHA" ]; then
+        timeout 600 git fetch --depth 1 origin "$KSU_SHA" >>"$LOGS/git.log" 2>&1 \
+          && git checkout --detach FETCH_HEAD >>"$LOGS/git.log" 2>&1 \
+          || die "KernelSU 无法钉到 $KSU_SHA"
+      fi
+      [ "$(git rev-parse HEAD)" = "$KSU_SHA" ] || die "KernelSU HEAD 与固定提交不符"
+      test -f ksu_main.c || die "KernelSU 树布局不对（缺 ksu_main.c）"
+    )
+    log "  KernelSU 钉住 $(git -C "$KR/KernelSU" rev-parse --short HEAD)"
+  fi
   ( cd "$K/drivers"
     [ -e kernelsu ] || ln -sfn "$(realpath --relative-to="$K/drivers" "$KR/KernelSU/kernel")" kernelsu
     grep -q 'kernelsu/' Makefile || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> Makefile
