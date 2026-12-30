@@ -1,4 +1,18 @@
 name: corot thin-LTO verify
+# 定位：GitHub 免费算力按政策不做量产内核编译，本 workflow 仅做 thin LTO
+# 冒烟测试（基线可编译 / 上游合并回归 / 产物可驱动设备验证）；
+# LTO=full 成品一律在 ECS 云服务器编译（ld.lld 峰值 RSS ~21.5GB）。
+#
+# 开关策略（2026-12-30 用户确认）：除「实测会导致 corot 设备启动失败」的项以外，
+# 功能全开。关掉它们省不了多少算力，开着反而能在 CI 阶段暴露回归问题。
+#   use_zram=false  -> 覆盖 lib/lz4 改变 9 个 KMI 符号 CRC，built-in mifs disagrees -> bootloop ×2
+#                     （docs/KMI-CRC-LZ4-BOOTLOOP-2026-12-30.md，只锁死默认值，仍允许手动勾选做对照）
+#   use_kpm=disabled-> CONFIG_KPM=y 在该设备上 bootloop，构建脚本必须显式 not set
+#   droidspaces=off -> 5.15 无对应 SYSVIPC kABI 槽位补丁，属实验分支特性，非 corot 需求
+# 其余（SUSFS / BBG / Re-Kernel / NoMount / 网络增强 / CVE 修复链）默认开启，
+# 与 ECS `scripts/one_shot_build.sh` 的「功能全开」保持一致，以便两端互相对账复现 thin。
+# 注意：两侧工具链并非同一份（CI 用 AOSP prebuilts clang，ECS 用 apt clang-18），
+# 因此 thin 产物是「构建等价」而非「逐字节可比」，复现性校验见下方 sha256 摘要步骤。
 
 permissions:
   contents: write
@@ -26,30 +40,37 @@ on:
         description: "叠加 BBG 防格机"
         required: false
         type: boolean
-        default: false
+        default: true
       use_networking:
         description: "叠加网络增强 BBRv3 / IPSet / Qdisc / CIFS"
         required: false
         type: boolean
-        default: false
+        default: true
       use_rekernel:
         description: "叠加 Re-Kernel 内置驱动"
         required: false
         type: boolean
-        default: false
+        default: true
       use_nomount:
         description: "叠加 NoMount"
         required: false
         type: boolean
-        default: false
-      lto_mode:
-        description: "LTO 模式（thin=CI 原样，full=Full LTO 极致优化）"
+        default: true
+      cve_2026_43499_patch:
+        description: "叠加 CVE-2026-43499/53163 rtmutex 修复链"
         required: false
-        type: choice
-        options:
-          - thin
-          - full
-        default: thin
+        type: boolean
+        default: true
+      enable_susfs:
+        description: "启用 SUSFS"
+        required: false
+        type: boolean
+        default: true
+      use_zram:
+        description: "⚠️ ZRAM lz4 增强（会改变 lib/lz4 KMI CRC -> corot bootloop），仅对照实验用"
+        required: false
+        type: boolean
+        default: false
       artifact_upload_mode:
         description: "产物上传模式"
         required: false
@@ -72,16 +93,17 @@ jobs:
       ksu_mode: "关闭"
       version: ""
       build_time: ""
-      use_zram: true
+      # 只有 lto_mode 固定 thin：GitHub 上跑 full 会超内存/时长，且成品一律走 ECS
+      lto_mode: "thin"
+      use_zram: ${{ inputs.use_zram }}
       use_bbg: ${{ inputs.use_bbg }}
       use_kpm: "disabled (关闭)"
       use_rekernel: ${{ inputs.use_rekernel }}
       use_nomount: ${{ inputs.use_nomount }}
       use_networking: ${{ inputs.use_networking }}
-      lto_mode: ${{ inputs.lto_mode }}
-      cve_2026_43499_patch: false
+      cve_2026_43499_patch: ${{ inputs.cve_2026_43499_patch }}
       export_susfs_patches: false
-      enable_susfs: true
+      enable_susfs: ${{ inputs.enable_susfs }}
       supp_op: false
       droidspaces: "off"
       droidspaces_ntsync: false

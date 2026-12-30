@@ -24,6 +24,7 @@
 | （见下）**一键 CI：thin LTO 验证** | 位于 fork 仓库 `3d5028/GKI_KernelSU_SUSFS` 的 `.github/workflows/ci-thin-verify.yml`：本地 `uses: ./.github/workflows/build.yml` + `secrets: inherit`，直接复用已配好的 KEYSTORE 等 secret。跨仓库调用会 `startup_failure`（`secrets: inherit` 不允许 + build.yml 未声明 workflow_call secrets），故不放本仓库 |
 | `scripts/ecs_bootstrap.sh` | 兼容入口，转调 `one_shot_build.sh`（旧版会 clone clang 并拉 LFS，已废弃） |
 | `scripts/one_shot_build.sh` | 主入口：新 ECS 一键到编译 Image（官方+镜像双线，一遇错就报错）；工具链是 apt clang-14/18 |
+| `scripts/probe_env.sh` | 在 ECS 实网探测可达源，写 `env.cache` 供 one_shot 优先使用 |
 | `scripts/ladder_build.sh` | 本地阶梯编译 V0→V4（全部 thin） |
 | `scripts/verify_artifacts.sh` | 产物校验（sha256、关键 config、版本串） |
 | `docs/BUILD-RUNBOOK.md` | 编译手册（含踩坑与耗时） |
@@ -53,8 +54,14 @@ gh workflow run ci-thin-verify.yml --repo 3d5028/GKI_KernelSU_SUSFS \
   -f sub_level=227 -f os_patch_level=lts
 ```
 
-CI 默认：`android13 / 5.15 / 227 / lts`、thin LTO、SukiSU、KPM 禁用；BBG/网络/ReKernel/NoMount 四开关默认 false（纯基线）。
-实测：2026-12-29 run 52519854750 已进入「编译内核」步骤（hosted runner）——默认参数确实能跑。
+CI 默认（2026-12-30 调整）：`android13 / 5.15 / 227 / lts`、**LTO 固定 thin**、SukiSU + SUSFS、KPM 禁用；
+BBG / 网络增强 / Re-Kernel / NoMount / CVE-2026-43499 修复链**默认全开**——除实测会
+导致 corot 启动失败的 `use_zram`（及必须禁用的 KPM、非需求的 droidspaces）外不再关功能，
+关它们省不了多少算力，开着反而能在 CI 阶段暴露回归。
+> CI 与 ECS 的步骤对齐矩阵、thin 互复现口径见 `docs/upstream-sync.md` 第 6 节。
+已实测：2026-12-29 run 52519854750 在 hosted runner 上进入「编译内核」步骤。
+> ⚠️ 全开新默认（含 Re-Kernel + NoMount + CVE 链）+ 新增 uapi 7 步骤尚未在 CI 跑过，
+> 首次请以默认参数触发一次 thin 冒烟确认通过，再作为上游合并的回归基线。
 
 ## 快速开始：ECS 自建机
 

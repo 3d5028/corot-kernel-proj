@@ -90,3 +90,78 @@ SukiSU-Nova → BakaSU (Ephemera42): main 177b014 12-27（更新最快），SUSF
 - Nova 的 builtin/builtin-new 若停更（11-16 后未动），追 main/BakaSU 才有意义；
 - 若 manager 升到 uapi>7 或 feature id 变动，内核必须跟进重编；
 - tiann 上游 v3.3.x 的 supercall 变更会经 main 分支传导，关注 SukiSU-Nova main 提交。
+
+---
+
+## 6. CI ↔ ECS 互复现（thin 对账）— 2026-12-30 实测对齐
+
+政策边界不变：**GitHub CI 只跑 LTO=thin 冒烟测试**（基线可编译 / 上游合并回归 /
+产物可驱动设备），**full LTO 成品一律 ECS 云编译**。因此「互复现」的口径是：
+同一套功能与补丁序列，两端都能跑出可启动的 thin Image，而不是逐字节可比。
+
+### 6.1 步骤对齐矩阵（实测逐项比对 build.yml ↔ scripts/one_shot_build.sh）
+
+| 构建环节 | GitHub CI（`build.yml`） | ECS（`one_shot_build.sh`） | 一致性 |
+|---|---|---|---|
+| 内核源码 | `repo init/sync` AOSP `common-android13-5.15-lts` | tarball（googlesource → codeload 镜像） | 同一分支，HEAD 相同即等价 |
+| Stock config 伪装 | 步骤「应用 Stock Config 伪装」 | `fix_build_cfg()` 复制 + 改 `config_data` 规则 | ✅ 同一 `config/stock_defconfig` |
+| KernelSU 根 | setup.sh `-s builtin`（Nova 上游） | `git_try` clone Nova `builtin` | ✅ 同分支 |
+| uapi 7 / uid_policy | 新增步骤「应用 corot uapi 7 / uid_policy 移植补丁」 | `fetch_ksu()` 内打补丁 | ✅ 同一 URL + 同一 sha256 指纹 |
+| KSU 版本 35198 | 步骤「钉死…」按 GitHub API 计算并覆盖 | 补丁内 `LOCAL_COUNT := 4202` 固定式 | ✅ 结果同为 35198（上游 main 提交数变化时需同步，见 6.3） |
+| 管理器签名证书 | 从 `secrets.KEYSTORE` 用 keytool 导出后写入 `apk_sign.c` | 读 `CERT=/root/build/cert.der`（由 `export-manager-cert.yml` 产出） | ✅ 同一证书（711 B / `392b8056…`） |
+| SUSFS | 克隆 ShirkNeko→simonpunk 回退 + `scripts/susfs_fixes/apply.sh` | 直接 simonpunk + 同一 `apply.sh` | ✅ 同脚本；ShirkNeko fork 已 404（见 6.4） |
+| BBG | 「添加 BBG 防格机补丁」setup.sh + LSM default | `apply_all_features()` 同逻辑 | ✅ |
+| BBRv3 / IPSet / Qdisc / CIFS | 「应用网络增强」含 `-lts` 补丁择优 + `tcp_min_rcvbuf` 兜底 | 只按固定两个候选文件名 | ⚠️ 已让 ECS 走同一 `kernel_patches` 仓；`-lts` 择优逻辑仍在 CI 侧 |
+| Re-Kernel / NoMount | 同名步骤 | 同名函数 | ✅ |
+| Unicode 绕过修复 | 步骤存在（Action-Build 补丁） | 本次新增 | ✅ 已补 |
+| EROFS LZ4 原地解压余量 | 步骤存在（无条件） | 本次新增（1 处调用才改写） | ✅ 已补（`fs/erofs/decompressor.c:136` 实测单点命中） |
+| `CONFIG_TMPFS_XATTR/POSIX_ACL` | 「配置内核选项」写入 | 本次新增 | ✅ 已补 |
+| `-dirty` 去除 | 「配置内核名称」`sed -dirty` | 本次新增 | ✅ 已补 |
+| CVE-2026-43499/53163 | 输入 `cve_2026_43499_patch`（现默认开启） | 新增 `CVE=1`（默认开，同脚本同补丁） | ✅ 已补 |
+| ZRAM lz4 增强 | 默认 **false**，仅允许手动对照 | 已撤回，无该步骤 | ✅ 两端都不打（致砖项） |
+| KPM | `disabled (关闭)` 显式 not set | 同 | ✅ 两端一致（必须） |
+| 工具链 | AOSP prebuilts clang（`build.sh` 默认） | apt clang-18（软链伪装 `clang-r450784e`） | ⚠️ **有意不同**：hosted runner 拉官方 clang 不稳定；已实测 apt clang-18 thin/full 均可编译可启动 |
+
+### 6.2 冒烟测试开关策略
+
+`ci-thin-verify.yml` 现按「除会致设备启动失败的项以外全开」：
+`use_bbg / use_networking / use_rekernel / use_nomount / cve_2026_43499_patch / enable_susfs = true`，
+`use_zram = false`（9 个 KMI 符号 CRC 变化 → bootloop ×2，见 `KMI-CRC-LZ4-BOOTLOOP-2026-12-30.md`），
+`use_kpm = disabled`（该设备 bootloop），`droidspaces = off`（非 corot 需求），
+`lto_mode` 从输入项改为**固定 `thin`**（full 请走 ECS）。
+
+复现对账方法：CI 产物 `SHA256SUMS.txt` 与 ECS `$OUT/result/SHA256SUMS.txt` 不要求相同
+（工具链/时间戳/ccache 不同），要核对的是 `config-key.txt` 中的符号集合一致 +
+`strings Image | grep 'Linux version'` 版本串结构一致 + KSU `uapi 7 / 35198` 一致。
+
+### 6.3 上游同步 SOP（现在可执行，浅克隆问题已解决）
+
+```bash
+# 内核构建剧本仓（fork 自 zzh20188，已配 upstream/wild 两个 remote，本地已转全量克隆）
+cd ~/repos/GKI_KernelSU_SUSFS
+git fetch upstream dev && git rev-list --left-right --count upstream/dev...HEAD   # behind 在左
+git merge upstream/dev            # 冲突多在 build.yml 步骤体，逐段保留我们的注释与开关
+# 管理器仓（fork 自 SukiSU-Nova）
+cd ~/repos/SukiSU-Nova && git fetch upstream main && git merge upstream/main
+# 上游有新提交时必做：uapi7 补丁 dry-run 必须零冲突后才推
+~/upbuiltin 重新 clone 到目标提交后：
+  ( cd <builtin>/kernel && patch -p1 --dry-run --forward < ~/repos/corot-kernel-proj/kernel_patches/ksu-uapi7-uid-policy.patch )
+# 冲突 → 重做补丁（参考 docs/ref/MANAGER-ALIGN.md），并把新 sha256 同步到
+#   build.yml「应用 corot uapi 7…」的 PATCH_SHA256 与 one_shot_build.sh 的 U7P_SHA
+# 通过 → 提交推送，然后跑一次 ci-thin-verify 冒烟（免费），再决定是否开 ECS full
+```
+
+### 6.4 本轮上游实测（2026-12-30 19:00+08）
+
+| 上游 | 状态 | 对本次的影响 |
+|---|---|---|
+| `SukiSU-Nova/SukiSU-Nova` main / builtin / builtin-new / dev | 与 12-19 记录一致，无新提交（main `4d2be920`、builtin `4bec532d`） | 无 |
+| SukiSU-Nova 最新 Release | `v3.0.0`（2026-11-15） | 管理器版本公式仍按 main 提交数算 35198 |
+| `Baka-SU/BakaSU` | main `177b0144`(12-27)；**dev `e2a78aaa`(12-29)** 新增 5 个 kernel 侧文件改动（`selinux_hide_auto.c` 加 `ss/sidtab.h`、`rules.c`、`Makefile` 改 6.13 `MO=` 判定） | dev 属活跃开发线，未出现 avc_spoof(10003)；不追 |
+| `tiann/KernelSU` | 最新 tag 仍 `v3.3.2` | 无 |
+| `zzh20188/GKI_KernelSU_SUSFS` dev | `52c4d421`（12-25）**我们 behind=0 / ahead=18** | 无待合并 |
+| `WildKernels/GKI_KernelSU_SUSFS` dev | 分叉（与 zzh 比 558/2351），最后同步 11-12 | 仍以 zzh 为上游 |
+| `WildKernels/kernel_patches` main | `7960104`（12-30 07:37，仅动 5.10 samsung 编译） | 无 |
+| AOSP `android13-5.15-lts` | `8b79ce9d`（=我们的基线，SUBLEVEL 227） | **无新 stable** |
+| kernel.org 5.15 | 仍 5.15.227 | 无需重编 |
+| `ShirkNeko/susfs4ksu`、`simonpunk/susfs4ksu`(GitHub) | **GitHub 侧仓库 404**；GitLab `simonpunk/susfs4ksu` 的 `gki-android13-5.15` 正常（`021f562e`） | `build.yml` 第一步克隆必然失败后回退 GitLab，行为正确但白等 5 次重试；ECS 侧一直直接用 GitLab，无影响 |

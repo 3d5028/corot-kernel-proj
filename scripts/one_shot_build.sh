@@ -19,6 +19,7 @@ KR=$WORK/android13-5.15-227
 K=$KR/common
 WS=$WORK/GKI_KernelSU_SUSFS
 LTO=${LTO:-thin}
+CVE=${CVE:-1}   # 1=打 CVE-2026-43499/53163 修复链（与 CI 默认一致），0=跳过
 LOGS=$WORK/logs
 OUT=${OUT:-$WORK/out}
 mkdir -p "$LOGS" "$OUT"
@@ -167,8 +168,27 @@ fetch_ksu() {
   # 上游 builtin 分支只有 uapi 6；main 分支才有 uapi 7（uid_policy）。
   # 这里给 KSU 源码树打移植补丁（可重入；已在树中则跳过）。
   local KSUD="$K/drivers/kernelsu"
-  local U7P="$WS/kernel_patches/ksu-uapi7-uid-policy.patch"
+  # 注意：$WS/kernel_patches 是 WildKernels/kernel_patches 的克隆，不含本补丁；
+  # 补丁唯一真源在 3d5028/corot-kernel-proj，缺失时按 CI 同一 URL + 同一指纹获取。
+  local U7P="$WORK/ksu-uapi7-uid-policy.patch"
+  local U7P_SHA=87f00079a2f8ed4729f3402a9acfc87b8fd3cb35fc32b5aced06e241d56e5bb2
+  if [ -f "$WS/kernel_patches/ksu-uapi7-uid-policy.patch" ]; then
+    U7P="$WS/kernel_patches/ksu-uapi7-uid-policy.patch"
+  elif [ ! -f "$U7P" ]; then
+    # ECS 上 raw.githubusercontent 常被 reset（见 docs/ECS-PITFALLS-2026-12-30.md）：
+    # 先试 raw，失败后回退取仓库 codeload tarball 并从中抽出同一文件。
+    fetch_url UAPI7_PATCH "$U7P" \
+      "https://raw.githubusercontent.com/3d5028/corot-kernel-proj/main/kernel_patches/ksu-uapi7-uid-policy.patch" \
+      "https://codeload.github.com/3d5028/corot-kernel-proj/tar.gz/refs/heads/main"
+    if [ -f "$U7P" ] && ! head -1 "$U7P" | grep -q '^--- a/'; then
+      tar xzf "$U7P" -C "$WORK" --wildcards '*/kernel_patches/ksu-uapi7-uid-policy.patch' 2>/dev/null \
+        && mv -f "$WORK"/corot-kernel-proj-*/kernel_patches/ksu-uapi7-uid-policy.patch "$U7P" \
+        || die "从 tarball 抽取 uapi7 补丁失败"
+    fi
+  fi
   if [ -f "$U7P" ]; then
+    echo "$U7P_SHA  $U7P" | sha256sum -c - || die "uapi7 补丁指纹不符: $U7P"
+
     if grep -q 'KERNEL_SU_UAPI_VERSION, 7' "$KSUD/include/uapi/supercall.h" 2>/dev/null; then
       log "  KSU uapi 7 已在树中，跳过"
     else
@@ -223,6 +243,10 @@ fix_build_cfg() {
   sed -i '/MODULES_ORDER=android\/gki_aarch64_modules/d' "$K/build.config.gki.aarch64" 2>/dev/null || true
   sed -i '/KMI_SYMBOL_LIST_STRICT_MODE/d' "$K/build.config.gki.aarch64" 2>/dev/null || true
   if [ -f "$K/build.config.aarch64" ]; then sed -i 's/^NDK_TRIPLE=.*/NDK_TRIPLE=/' "$K/build.config.aarch64"; fi
+  # 与 CI「配置内核名称」一致：去掉 -dirty 后缀，本地有改动时版本串不会多出一段
+  sed -i 's/-dirty//' "$K/scripts/setlocalversion"
+  # 与 CI「配置内核选项」一致：TMPFS 扩展属性 / POSIX ACL
+  for c in TMPFS_XATTR TMPFS_POSIX_ACL; do cfg_set "CONFIG_$c" y; done
   if [ -f "$WS/config/stock_defconfig" ]; then
     cp "$WS/config/stock_defconfig" "$K/arch/arm64/configs/stock_defconfig"
     sed -i 's|$(obj)/config_data: $(KCONFIG_CONFIG) FORCE|$(obj)/config_data: arch/arm64/configs/stock_defconfig FORCE|' \
@@ -238,6 +262,39 @@ fix_build_cfg() {
 # ---------------------------------------------------------------- 6. 功能全开
 apply_all_features() {
   log "应用功能全开..."
+  # ---- 与 CI 对齐的无条件基础修补 ----
+  # a) Unicode 绕过修复（CI 步骤同名，补丁来自 Numbersf/Action-Build）
+  if [ ! -d "$WORK/action_build/.git" ]; then
+    git_try ACTION_BUILD "$WORK/action_build" SukiSU-Nova \
+      "https://github.com/Numbersf/Action-Build.git"
+  fi
+  UB="$WORK/action_build/patches/unicode_bypass_fix_6.1-.patch"
+  if [ -f "$K/fs/unicode/mkutf8data.c" ] && ! grep -q 'ignore_init' "$K/fs/unicode/mkutf8data.c"; then
+    [ -f "$UB" ] || die "缺少 Unicode 绕过补丁 $UB"
+    ( cd "$K" && patch -p1 --forward < "$UB" ) >>"$LOGS/feat.log" 2>&1 \
+      || die "Unicode 绕过修复应用失败（看 $LOGS/feat.log）"
+    log "  Unicode 绕过修复 OK"
+  else
+    log "  Unicode 绕过修复已在树中/无需处理"
+  fi
+  # b) EROFS LZ4 原地解压安全余量下限（CI 步骤同名，无条件执行）
+  EROFS="$K/fs/erofs/decompressor.c"
+  EMARK='max_t(unsigned int, LZ4_DECOMPRESS_INPLACE_MARGIN'
+  if [ -f "$EROFS" ]; then
+    mapfile -t ECALLS < <(grep -n 'LZ4_DECOMPRESS_INPLACE_MARGIN(' "$EROFS" | grep -v '^[0-9]*:[[:space:]]*#')
+    if [ "${#ECALLS[@]}" -eq 1 ]; then
+      if [[ "${ECALLS[0]}" == *"$EMARK"* ]]; then
+        log "  EROFS 余量下限已设置"
+      else
+        ELN=${ECALLS[0]%%:*}
+        sed -i "${ELN}s/LZ4_DECOMPRESS_INPLACE_MARGIN(\(inlen\|inputsize\|rq->inputsize\))/max_t(unsigned int, LZ4_DECOMPRESS_INPLACE_MARGIN(\1), (\1 >> 8) + 65)/" "$EROFS"
+        grep -q "$EMARK" "$EROFS" || die "EROFS 余量下限写入失败"
+        log "  EROFS 余量下限 OK (line $ELN)"
+      fi
+    else
+      log "WARN: EROFS 有 ${#ECALLS[@]} 处余量调用，跳过自动改写（请人工核对）"
+    fi
+  fi
   # BBG 防格机
   [ -d "$WORK/bbg/.git" ] || git_try BBG "$WORK/bbg" main "https://github.com/vc-teahouse/Baseband-guard.git"
   [ -f "$WORK/bbg/setup.sh" ] || die "BBG setup.sh 缺失"
@@ -318,6 +375,23 @@ apply_all_features() {
            CONFIG_KSU_SUSFS_OPEN_REDIRECT CONFIG_KSU_SUSFS_SUS_MAP; do
     cfg_set "$s" y
   done
+  # c) CVE-2026-43499 / CVE-2026-53163 rtmutex 修复链（CI: cve_2026_43499_patch=true）
+  if [ "$CVE" = "1" ]; then
+    SP="$WS/security_patch"
+    if [ ! -f "$SP/apply_cve_2026_43499.sh" ]; then
+      git_try PROJ "$WORK/corot-proj" main "https://github.com/3d5028/corot-kernel-proj.git"
+      SP="$WORK/corot-proj/security_patch"
+    fi
+    [ -f "$SP/apply_cve_2026_43499.sh" ] || die "缺少 security_patch/apply_cve_2026_43499.sh"
+    if grep -q 'struct task_struct \*waiter_task = waiter->task;' "$K/kernel/locking/rtmutex.c"; then
+      log "  CVE-2026-43499 已在树中，跳过"
+    else
+      SUB=$(grep '^SUBLEVEL = ' "$K/Makefile" | awk '{print $3}')
+      ( cd "$K" && bash "$SP/apply_cve_2026_43499.sh" 5.15 "$SUB" "$SP" ) >>"$LOGS/feat.log" 2>&1 \
+        || die "CVE-2026-43499 修复链应用失败（看 $LOGS/feat.log）"
+      log "  CVE-2026-43499 修复链 OK"
+    fi
+  fi
   log "功能全开完成"
 }
 
@@ -333,6 +407,11 @@ preflight() {
   [ -e "$K/security/baseband-guard" ] || { log "FAIL BBG 未进树"; ok=1; }
   [ -e "$K/fs/nomount" ] || { log "FAIL NoMount 未进树"; ok=1; }
   [ -f "$K/drivers/rekernel/Makefile" ] || { log "FAIL Re-Kernel 未进树"; ok=1; }
+  grep -q 'max_t(unsigned int, LZ4_DECOMPRESS_INPLACE_MARGIN' "$K/fs/erofs/decompressor.c" \
+    || log 'WARN EROFS 余量下限未生效'
+  if [ "$CVE" = "1" ] && ! grep -q 'struct task_struct \*waiter_task = waiter->task;' "$K/kernel/locking/rtmutex.c"; then
+    log "FAIL CVE-2026-43499 修复链未进树"; ok=1;
+  fi
   grep -rqs 'aligned-manager' "$KR/KernelSU/kernel/" || log "WARN 签名证书未写入"
   local rej; rej=$(find "$K" -name '*.rej' 2>/dev/null | wc -l)
   [ "$rej" = 0 ] || log "WARN: $rej 个 .rej 残留"

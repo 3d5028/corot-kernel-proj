@@ -47,7 +47,7 @@ on:
       use_zram:
         required: true
         type: boolean
-        default: true
+        default: false  # 2026-12-30 corot 实测：覆盖 lib/lz4 改变 9 个 KMI 符号 CRC -> built-in mifs disagrees -> bootloop；除非确认设备无依赖 LZ4 符号的内置模块，勿开
       use_bbg:
         required: true
         type: boolean
@@ -633,6 +633,35 @@ jobs:
           else
             echo "KSU_LATEST_COMMIT_DATE=未知" >> $GITHUB_ENV
           fi
+
+      # 与 ECS one_shot_build.sh 保持同一流程：给 SukiSU builtin 内核树打 uapi 7 /
+      # uid_policy 移植补丁（上游 builtin 分支只有 uapi 6，Nova 管理器 v3.0.1 需 uapi 7）。
+      # 补丁唯一真源在 3d5028/corot-kernel-proj/kernel_patches/，两侧拉同一份，避免漂移。
+      # 必须在「钉死版本号」之前执行：补丁会改写 KSU_VERSION 公式，之后由 pin 步骤覆盖为固定值。
+      - name: 应用 corot uapi 7 / uid_policy 移植补丁
+        if: inputs.ksu_variant == 'SukiSU' && inputs.ksu_mode != '禁用KSU'
+        working-directory: ${{ env.KERNEL_ROOT }}/KernelSU/kernel
+        run: |
+          set -euo pipefail
+          PATCH_URL=https://raw.githubusercontent.com/3d5028/corot-kernel-proj/main/kernel_patches/ksu-uapi7-uid-policy.patch
+          if grep -q 'KERNEL_SU_UAPI_VERSION, 7' include/uapi/supercall.h; then
+            echo "uapi 7 已在树中，跳过补丁"
+            exit 0
+          fi
+          # 内容指纹：与 corot-kernel-proj 提交同步更新；不一致直接失败，避免静默换补丁
+          PATCH_SHA256=87f00079a2f8ed4729f3402a9acfc87b8fd3cb35fc32b5aced06e241d56e5bb2
+          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors --connect-timeout 30 \
+            "$PATCH_URL" -o /tmp/ksu-uapi7-uid-policy.patch
+          test -s /tmp/ksu-uapi7-uid-policy.patch
+          echo "$PATCH_SHA256  /tmp/ksu-uapi7-uid-policy.patch" | sha256sum -c - \
+            || { echo "::error::uapi 7 补丁内容与预期指纹不符"; exit 1; }
+          if ! patch -p1 --forward --no-backup-if-mismatch < /tmp/ksu-uapi7-uid-policy.patch; then
+            echo "::error::uapi 7 补丁应用失败（上游 builtin 树结构可能已变，需重新适配）" >&2
+            exit 1
+          fi
+          grep -q 'KERNEL_SU_UAPI_VERSION, 7' include/uapi/supercall.h \
+            || { echo "::error::补丁打完但 uapi 仍不是 7"; exit 1; }
+          echo "[+] uapi 7 / uid_policy 补丁已应用"
 
       - name: 钉死 SukiSU-Nova 内核版本号与管理器对齐
         if: inputs.ksu_variant == 'SukiSU' && inputs.ksu_mode != '禁用KSU'
