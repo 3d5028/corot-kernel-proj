@@ -50,10 +50,10 @@ CI 超时上限：`build.yml` 里 `timeout-minutes: 210`。github hosted 单 job
 （实测 2026-12-29 run 52519854750 已跑进“编译内核”。）
 
 **ECS 自建路线：还不能 100% 一键，需一口气确认 4 件事：**
-1. `scripts/ecs_bootstrap.sh` 是**本次部署后回写的脚本，未再从空白机器端到端跑过**——快捷但未验证；先 `bash ecs_bootstrap.sh --preflight-only`。
+1. 主入口是 `scripts/one_shot_build.sh`（`ecs_bootstrap.sh` 仅转调）；先 `bash scripts/one_shot_build.sh preflight`。
 2. `$WORK/cert.der`（自签证书 711B/392b8056…）**不在任何仓库里**（故意），必须从本机/上一台 ECS 拷入，否则 `bake_cert` 会跳过、管理器不被加冕。
 3. 源码 tarball URL 可用性：`android.googlesource.com/kernel/common/+archive/refs/heads/android13-5.15-lts.tar.gz` 测过 200；国内镜像（tuna）未验证。
-4. 工具链：`clang-r450784e` 走稀疏克隆 + `fetch_lfs_par.py`（4 个 LFS 大文件 ~580MB，ECS 实测需要重续才不会白跑）。
+4. 工具链：不再 clone clang、不拉 LFS（2026-12-30 改）。`one_shot_build.sh` 用 apt `clang-14`（无则 `clang-18`）软链成 `clang-r450784e`；`fetch_lfs_par.py` 已删。
 
 所以：上游更新后**优先用 CI（零本地准备）；只有要大改/多版阶梯时再上 ECS，并按上面的清单逐项确认**。
 

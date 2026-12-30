@@ -20,7 +20,8 @@
 | 路径 | 作用 |
 |---|---|
 | （见下）**一键 CI：thin LTO 验证** | 位于 fork 仓库 `3d5028/GKI_KernelSU_SUSFS` 的 `.github/workflows/ci-thin-verify.yml`：本地 `uses: ./.github/workflows/build.yml` + `secrets: inherit`，直接复用已配好的 KEYSTORE 等 secret。跨仓库调用会 `startup_failure`（`secrets: inherit` 不允许 + build.yml 未声明 workflow_call secrets），故不放本仓库 |
-| `scripts/ecs_bootstrap.sh` | 新 ECS 一键拉取部署（源码 + clang + 依赖 + 预检） |
+| `scripts/ecs_bootstrap.sh` | 兼容入口，转调 `one_shot_build.sh`（旧版会 clone clang 并拉 LFS，已废弃） |
+| `scripts/one_shot_build.sh` | 主入口：新 ECS 一键到编译 Image（官方+镜像双线，一遇错就报错）；工具链是 apt clang-14/18 |
 | `scripts/ladder_build.sh` | 本地阶梯编译 V0→V4（全部 thin） |
 | `scripts/verify_artifacts.sh` | 产物校验（sha256、关键 config、版本串） |
 | `docs/BUILD-RUNBOOK.md` | 编译手册（含踩坑与耗时） |
@@ -53,7 +54,8 @@ CI 默认：`android13 / 5.15 / 227 / lts`、thin LTO、SukiSU、KPM 禁用；BB
 
 ```bash
 scp -r scripts root@<ecs>:/root/build-scripts/
-ssh root@<ecs> 'bash /root/build-scripts/ecs_bootstrap.sh'
+ssh root@<ecs> 'bash /root/build-scripts/one_shot_build.sh'
+# LTO=full: ssh root@<ecs> 'LTO=full bash /root/build-scripts/one_shot_build.sh'
 ssh root@<ecs> 'bash /root/build-scripts/ladder_build.sh preflight'
 ssh root@<ecs> 'nohup bash /root/build-scripts/ladder_build.sh > /root/build/ladder/run.out 2>&1 &'
 ```
