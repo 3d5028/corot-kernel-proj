@@ -242,6 +242,37 @@ su -c 'dd if=/dev/block/by-name/boot_a of=/sdcard/Download/boot_a-backup-$(date 
 #    预期：能正常开机；ksud kpm list 仍 os error 95（因为没 KP）
 ```
 注意：thin 产物只用于验证「KPM=y 不破坏构建与启动」，成品仍需 ECS full LTO。
+
+**实测结果（2026-12-30 22:4x，已完成，替代上面第 3 步的预期描述）**
+
+刷的是 CI run `52752616858`（KPM=on + 全开 + `use_zram=false` + thin，官方
+clang-r450784e/14.0.7 编译）的 artifact Image，magiskboot 重打包为 boot.img：
+
+| 项 | 实测 |
+|---|---|
+| 开机 | ✅ 正常（这是 CI thin 产物**首次**在本机开机成功） |
+| `uname -r` | `5.15.227-android13-8-g8b79ce9d4644`（标准 KMI 串，无自创后缀） |
+| boot_a sha256 | `a00c2d9f9b3943b8f93d166f9d2d53463f2ee3c1b9d91763536f56c6dd50851f` |
+| 源 Image sha256 | `af3d85309464b5a09a4b9ca103f61f885ab9fff1d3251ed8b4a81cf6453f7b35` |
+| `id -Z` / `getenforce` | `u:r:ksu:s0` / `Enforcing`（证书认证正常，35198） |
+| `lsmod` / 致命 dmesg | 419 模块 / `Unknown symbol\|disagrees\|panic` 计数 **0** |
+| KPM=y 是否真编入 | ✅ 判别子：`kernel/extension/kpm.c` 中警告串 `"IO disabled: rebuild SukiSU with CONFIG_KPM=y"` 仅 CONFIG_KPM=n 时编译；新 Image 命中 **0**、旧 v3（KPM=off）命中 **1** |
+| `ksud kpm list` | 仍 `os error 95`（EOPNOTSUPP），且 **dmesg 无 "IO disabled"** → 不是 KPM=n 那条分支 |
+
+EOPNOTSUPP 的真实根因（读 `kernel/extension/kpm/kpm.c:24-48` 确认，非推断）：
+SukiSU 的 KPM 是**到 KernelPatch 的桥**，不是内核自足功能 ——
+`sukisu_kpm_bridge()` 先 `find_kernel_symbol_exact("__arm64_sys_truncate")`
+（KP 劫持该 syscall 作超级调用入口），再要求 `fn(&regs) == SUKISU_KPM_ABI_VERSION(2)`；
+本机无 KP（`/proc/kp_version`、`/proc/kp_flags`、`/dev/kp_supp` 全 absent），
+该地址就是个真 truncate 处理函数，返回值≠2 → 在 `kpm.c:48` 返回 EOPNOTSUPP。
+结论不变且已实测闭环：**KPM=y 安全可启动，但在纯 GKI KernelSU 流水线里 ioctl 永远 95；
+要用 KPM 必须换 KernelPatch 引导链（另一条构建/刷入流程），不是开关问题。**
+KPM=y 的成品取舍：默认仍 `KPM=0`（ECS）/ `use_kpm` 可选（CI），无 KP 前开着没有收益。
+
+> 另记：本 CI artifact 的 **IKCFG 内嵌 config 与 `config/stock_defconfig` 符号差异 0 行**
+> —— 伪装同样覆盖了 `/proc/config.gz` 之外的内嵌 config。所以**产物 Image 里解出的
+> config 也不能当真实构建配置**（LTO 会被显示成 stock_defconfig 的口径），
+> 真实参数以 ECS 侧 `.config` 留档和 CI 日志为准。
 ### 6.8 仓库/上游现状快照（2026-12-30 21:00 +08 实测）
 
 | 项 | 实测值 |
@@ -336,3 +367,41 @@ CI 侧**无需改动**：`ci-thin-verify.yml` 已是 `version: ""`，由 kleaf �
 
 未验证：改后 ECS 实际编译产物（需开 ECS）、以及刷机后 `uname -r`。设备当前仍跑
 `5.15.227-Ecstasy-v1.2`，需重新编译并刷入才会变成标准串。
+
+### 6.10 上游巡检（2026-12-30 23:0x +08 实测）与基线结论
+
+| 上游 | 我们钉/同步的点 | 上游 tip（实测） | 落后? | 需要动? |
+|---|---|---|---|---|
+| AOSP `kernel/common` `android13-5.15-lts`（googlesource） | `8b79ce9d46441da0…`（= `KERNEL_BASE_SHA`） | **`8b79ce9d46441da0afd983e2c79886da5d8d0ae8`** | **0** | ❌ 基线就是当前 tip，版本串 hash 无需改 |
+| kernel.org stable 5.15 线 | `SUBLEVEL=227` | 仅列 5.15.227 | 0 | ❌ |
+| `zzh20188/GKI_KernelSU_SUSFS` `dev` | 同步至 merge-base `52c4d421`(12-25) | behind **0** / ahead 23 | 0 | ❌ 无新提交 |
+| `WildKernels` dev | 仅作 `kernel_patches` 源 | 不做整仓同步（差异 2351 提交） | — | ❌ 维持现状 |
+| `SukiSU-Nova/SukiSU-Nova` `main` | 同步至 `4d2be920`(12-19) | tip = **`4d2be920…`** | **0** | ❌ 上游自 12-19 无新提交 |
+| Nova `builtin` / `builtin-new` / `dev` | 4bec532d / 5a3ec414 / 1439545f | 上游与 fork **同 SHA** | 0 | ❌ |
+| Nova 最新 release | 自装 v3.0.1（fork 自建） | release `v3.0.0`(11-15) | — | ❌ 我们的更新 |
+| `tiann/KernelSU`（谱系根） | 经 SukiSU 间接继承 | 12-30 有新 push：`069328106 manager: Miuix 0.9.5-rc08`；12-29 前一条 `a3958a6a5 kernel: Preserve original SELinux callbacks across hook rollback (#4141)` | 不直接追 | ⚠️ 记录：#4141 是内核侧 SELinux hook 回滚修复，若将来迁 `main` 线需关注；builtin 线不含此逻辑 |
+| SUSFS `gki-android13-5.15` | 钉 `021f562e`(12-29，CI 实际所用) | tip = **`021f562e…`** | **0** | ❌ |
+| BBG `vc-teahouse/Baseband-guard` main | CI 日志 `BBG version: 48d9fdea` | tip = **`48d9fdea643b…`** | **0** | ❌ |
+| NoMount `maxsteeel/nomount` dev | 分支浮动（CI/ECS 都 `--depth 1 -b dev`） | tip = `cba19ac9…` | 浮动 | ⚠️ 不钉 SHA 意味着两次构建可能不同源；与 KMI 稳定性相关，建议后续钉（见下） |
+| Re-Kernel `Sakion-Team/Re-Kernel` main | 分支浮动 | tip = `ac082961…` | 浮动 | ⚠️ 同上 |
+| KernelPatch（KPM 桥接目标） | 不在本流水线 | `tiann/KernelPatch` **404**；社区线在 `bmax121/KernelPatch`（12-19 有 push） | — | ℹ️ 要用 KPM 才需要引入，见 §6.7 实测结论 |
+
+**本次巡检要点**
+
+1. **全线零落后**：内核基线、KSU 基座、SUSFS、BBG、GKI 剧本仓、Nova 上游全部与
+   我们的钉点/同步点一致，**没有任何待合并的上游新提交**。距离上次同步动作没有新增量。
+2. **两个浮动依赖是不一致隐患**（不是落后问题）：NoMount、Re-Kernel 按分支 tip 拉取。
+   ECS 与 CI 若在不同日期跑，会拿到不同补丁内容 → KMI/行为可能漂移且难对账。
+   修法与 uapi7 补丁同套路：`kernel_patches` 式固定 SHA + sha256 指纹断言（待办）。
+3. **版本串 hash 自洽性再确认**：`one_shot_build.sh` 的默认 `KERNEL_BASE_SHA` 恰好等于
+   googlesource 当前 tip，所以 ECS 默认产出的 `5.15.227-android13-8-g8b79ce9d4644`
+   与今天 CI 实测产物、与 stage5 可启动包**三者同串**，互复现成立。
+4. `SukiSU-Ultra/SukiSU_Ultra` org 已 404（谱系历史记录里的上游名失效）；
+   现役上游是 `SukiSU-Nova/SukiSU-Nova`。§6 谱系表按此为准。
+5. 备选线 `Baka-SU/BakaSU` 无变化（main `177b0144` 12-27 / dev `e2a78aaa` 12-29，与 §6.4 记录一致），
+   不改变"BakaSU 仅作对照、不追"的结论。
+6. Nova setup.sh 背后的私有站 `git.nya.shirkneko.top:20003` 本机探测 `http=000`（不可达/TLS 失败）。
+   对 CI 无影响：`build.yml` 的「对齐 corot KernelSU 固定提交」步骤硬断言 `4bec532d + ksu_main.c + uapi 6`，
+   setup.sh 无论克隆成功或静默回落都会被纠正（run 52748135500/52752616858 均通过该断言）。
+7. 本轮 KPM=y 刷机验证同时交付了新事实：**CI thin 产物首次在本机开机成功**
+   （此前所有可启动成品都出自 ECS；CI 产物此前从未上过机）。
