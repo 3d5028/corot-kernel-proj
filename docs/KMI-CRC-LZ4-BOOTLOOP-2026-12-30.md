@@ -13,6 +13,8 @@
 [    1.691633] Kernel panic - not syncing: Attempted to kill init! exitcode=0x00007f00
           Tainted: G S W OE  5.15.227-Ecstasy-v1.2 #1   Hardware: MT6985
 ```
+> 注：上面这行是崩溃现场 dmesg 原文，其中 `Ecstasy` 是当时内核的自创版本后缀（成因与处理见 docs/upstream-sync.md §6.9）；它与本次 bootloop 无关，根因是 `lib/lz4` 改动导致 9 个符号 CRC 不符。
+
 
 `mifs` 是**编进内核的 built-in**（`/sys/module/mifs/uevent` 在、`/sys/kernel/btf/mifs` 在、
 `scmversion g95d07c485b77`、全机找不到 `mifs.ko`），所以它加载时按 `CONFIG_MODVERSIONS`

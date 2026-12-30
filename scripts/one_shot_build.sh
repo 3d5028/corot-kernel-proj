@@ -22,6 +22,15 @@ LTO=${LTO:-thin}
 CVE=${CVE:-1}   # 1=打 CVE-2026-43499/53163 修复链（与 CI 默认一致），0=跳过
 KPM=${KPM:-0}    # 1=CONFIG_KPM=y（无 KernelPatch 时仍不可用，仅验证构建/启动）
 KSU_SHA=${KSU_SHA:-4bec532dd447e2852aa8932afa768255350c103a}   # 与 CI「对齐 corot KernelSU 固定提交」同值；置空则不钉
+# 内核版本串基线：AOSP kernel/common android13-5.15-lts 的固定 commit。
+# CI 在 version 输入留空时由 kleaf 自动产出 `5.15.227-android13-<gen>-g<sha12>`；
+# ECS 侧源码是 tarball 解包（无 .git），生不出来，所以这里用上游 .scmversion 机制
+# （scripts/setlocalversion: 存在 .scmversion 则原样使用）拼出完全相同的串。
+# <gen> 来自 AOSP build.config.common 的 KMI_GENERATION=8；hash 必须是源码真实
+# commit，因此 tarball 也按该 SHA 取，同步基线时三个值一起改（见 docs/upstream-sync.md）。
+KERNEL_BASE_SHA=${KERNEL_BASE_SHA:-8b79ce9d46441da0afd983e2c79886da5d8d0ae8}
+KMI_GENERATION=${KMI_GENERATION:-8}
+ANDROID_RELEASE=android13
 LOGS=$WORK/logs
 OUT=${OUT:-$WORK/out}
 mkdir -p "$LOGS" "$OUT"
@@ -104,18 +113,39 @@ apt_install() {
 # ---------------------------------------------------------------- 1. 内核源码
 fetch_source() {
   if [ -f "$K/Makefile" ] && grep -q '^SUBLEVEL = 227$' "$K/Makefile" 2>/dev/null; then
-    log "源码已缓存 (SUBLEVEL=227)"; return
+    if [ -s "$WORK/.kernel-base-sha" ]; then
+      KERNEL_BASE_SHA=$(cat "$WORK/.kernel-base-sha")
+      log "源码已缓存 (SUBLEVEL=227)，版本串 hash 沿用上次取值: $KERNEL_BASE_SHA"
+    else
+      log "源码已缓存 (SUBLEVEL=227)，但无 .kernel-base-sha 记录"
+      log "  版本串 hash 将用默认基线 $KERNEL_BASE_SHA，若缓存树不是该 commit 则 hash 与源码不符"
+      log "  校验或纠正: KERNEL_BASE_SHA=<sha> bash scripts/one_shot_build.sh（或删除 $K 重取）"
+    fi
+    return
   fi
   mkdir -p "$K"
   local tgz=$WORK/common-227.tar.gz
   if [ ! -s "$tgz" ]; then
-    fetch_url KERNEL_TARBALL "$tgz" \
-      "https://android.googlesource.com/kernel/common/+archive/refs/heads/android13-5.15-lts.tar.gz" \
-      "https://codeload.github.com/TapasKitchen/kernel_common-android13-5.15-lts/tar.gz/refs/heads/17"
+    # 主源按固定 SHA 取（SHA 版本串要与源码 commit 一致）；镜像只有分支 tarball，
+    # 用它时必须取分支真实 tip 覆盖 KERNEL_BASE_SHA，否则版本串里的 hash 是假的。
+    if fetch_url KERNEL_TARBALL "$tgz" \
+      "https://android.googlesource.com/kernel/common/+archive/${KERNEL_BASE_SHA}.tar.gz"; then
+      :
+    else
+      log "  官方源失败，回退镜像（分支 tip）"
+      fetch_url KERNEL_TARBALL "$tgz" \
+        "https://codeload.github.com/TapasKitchen/kernel_common-android13-5.15-lts/tar.gz/refs/heads/17"
+      tip=$(git ls-remote https://github.com/TapasKitchen/kernel_common-android13-5.15-lts.git \
+            refs/heads/17 2>/dev/null | awk '{print $1}' || true)
+      [ -n "$tip" ] || die "镜像回退后取不到分支 tip SHA，无法生成正确版本串"
+      KERNEL_BASE_SHA="$tip"
+      log "  版本串 hash 改用镜像 tip: $KERNEL_BASE_SHA"
+    fi
   fi
   tar xzf "$tgz" -C "$K" --strip-components=1 2>/dev/null || tar xzf "$tgz" -C "$K" || die "解包失败: $tgz"
   grep -q '^SUBLEVEL = 227$' "$K/Makefile" || die "解包后 SUBLEVEL != 227"
-  log "源码 OK: $K"
+  echo "$KERNEL_BASE_SHA" > "$WORK/.kernel-base-sha"
+  log "源码 OK: $K（版本串 hash 取 $KERNEL_BASE_SHA）"
 }
 
 # ---------------------------------------------------------------- 2. build 脚本 + build-tools
@@ -263,6 +293,20 @@ fix_build_cfg() {
   if [ -f "$K/build.config.aarch64" ]; then sed -i 's/^NDK_TRIPLE=.*/NDK_TRIPLE=/' "$K/build.config.aarch64"; fi
   # 与 CI「配置内核名称」一致：去掉 -dirty 后缀，本地有改动时版本串不会多出一段
   sed -i 's/-dirty//' "$K/scripts/setlocalversion"
+  # ---- 内核版本串：与 CI（version 输入留空）产出完全一致的标准 KMI 串 ----
+  # 不用 CONFIG_LOCALVERSION 塞后缀：那是 build.yml 在 inputs.version 非空时才写的字段。
+  # 用上游正式入口 .scmversion：scripts/setlocalversion 的 scm_version() 见到该文件
+  # 就原样 cat 返回，因此无 git 的 tarball 树也能拼出 -android13-8-g<sha12>。
+  # LOCALVERSION_AUTO 必须保持 y（AOSP gki_defconfig 无此行、Kconfig 默认 y，CI 即此状态）：
+  # 若置 n，上游会走 `scm=$(scm_version --short)` 再 `res="$res${scm:++}"`，
+  # 非空的 .scmversion 反而多追一个 +，串变成 ...-g<sha12>+。
+  SCM_SUFFIX="-${ANDROID_RELEASE}-${KMI_GENERATION}-g$(echo "$KERNEL_BASE_SHA" | cut -c1-12)"
+  printf '%s\n' "$SCM_SUFFIX" > "$K/.scmversion"
+  cfg_set CONFIG_LOCALVERSION '""'
+  cfg_set CONFIG_LOCALVERSION_AUTO y
+  # 版本串后缀只能有 .scmversion 一处来源，清掉可能残留的 localversion* 文件
+  rm -f "$K"/localversion_* "$K"/localversion "$WORK"/localversion_* 2>/dev/null || true
+  log "内核版本串后缀: ${SCM_SUFFIX}（写入 $K/.scmversion，LOCALVERSION_AUTO=y）"
   # 与 CI「配置内核选项」一致：TMPFS 扩展属性 / POSIX ACL
   for c in TMPFS_XATTR TMPFS_POSIX_ACL; do cfg_set "CONFIG_$c" y; done
   if [ -f "$WS/config/stock_defconfig" ]; then
@@ -420,6 +464,21 @@ apply_all_features() {
 preflight() {
   local ok=0
   grep -q '^SUBLEVEL = 227$' "$K/Makefile" || { log "FAIL SUBLEVEL != 227"; ok=1; }
+  # ---- 版本串防呆：标准 KMI 串只由 .scmversion 提供，不与 config 叠加 ----
+  SCM_EXPECT="-${ANDROID_RELEASE}-${KMI_GENERATION}-g$(echo "$KERNEL_BASE_SHA" | cut -c1-12)"
+  if [ -s "$K/.scmversion" ]; then
+    SCM_GOT=$(tr -d '\r\n' < "$K/.scmversion")
+    [ "$SCM_GOT" = "$SCM_EXPECT" ] || { log "FAIL .scmversion=\"$SCM_GOT\" 期望 \"$SCM_EXPECT\""; ok=1; }
+  else
+    log "FAIL 缺少 $K/.scmversion（版本串会丢 -android13-N-g<hash> 段）"; ok=1
+  fi
+  grep -q '^CONFIG_LOCALVERSION=""' "$K/arch/arm64/configs/gki_defconfig" \
+    || { log "FAIL CONFIG_LOCALVERSION 未置空（会与 .scmversion 叠加）"; ok=1; }
+  grep -q '^CONFIG_LOCALVERSION_AUTO=y' "$K/arch/arm64/configs/gki_defconfig" \
+    || { log "FAIL CONFIG_LOCALVERSION_AUTO 非 y（置 n 会让上游多追一个 +）"; ok=1; }
+  if ls "$K"/localversion_* "$K"/localversion >/dev/null 2>&1; then
+    log "FAIL 存在残留 localversion* 文件，会叠加进版本串"; ok=1
+  fi
   [ -f "$KR/build/build.sh" ] || { log "FAIL 缺少 build/build.sh"; ok=1; }
   command -v clang >/dev/null || { log "FAIL clang 缺失"; ok=1; }
   for c in CONFIG_KSU CONFIG_BBG CONFIG_TCP_CONG_BBR3 CONFIG_REKERNEL CONFIG_NOMOUNT; do
@@ -465,14 +524,25 @@ run_build() {
   }
   local dist=$KR/out/android13-5.15/dist res=$OUT/result
   [ -f "$dist/Image" ] || die "编译结束但没有 $dist/Image"
+  # 实测产物里的 UTS 串：必须是标准 KMI 格式、hash 等于实际基线 commit，
+  # 且不得残留任何自创字段（历史上这里出现过手工写入的花名后缀）。
+  VER=$(strings -a "$dist/Image" 2>/dev/null | grep -aoE "5[.]15[.]227-${ANDROID_RELEASE}-${KMI_GENERATION}-g[0-9a-f]{12}" | head -1 || true)
+  VER_EXP="5.15.227-${ANDROID_RELEASE}-${KMI_GENERATION}-g$(echo "$KERNEL_BASE_SHA" | cut -c1-12)"
+  if [ "$VER" = "$VER_EXP" ]; then
+    log "版本串 OK: $VER"
+  else
+    log "FAIL 产物版本串不符：期望 \"$VER_EXP\"，实得 \"${VER:-<未匹配>}\""
+    log "  若为自创后缀，检查 $K/.scmversion 与 gki_defconfig 的 CONFIG_LOCALVERSION"
+    return 1
+  fi
   mkdir -p "$res"
   local f
   for f in Image Image.gz Image.lz4 vmlinux; do
     [ -f "$dist/$f" ] && cp -v "$dist/$f" "$res/"
   done
   [ -f "$KR/out/android13-5.15/common/.config" ] && \
-    grep -E '^CONFIG_(LTO_CLANG_FULL|LTO_CLANG_THIN|KSU|KSU_SUSFS|BBG|REKERNEL|NOMOUNT|TCP_CONG_BBR3|DEFAULT_TCP_CONG|KPM)' \
-      "$KR/out/android13-5.15/common/.config" > "$res/config-key.txt"
+    grep -E '^CONFIG_(LTO_CLANG_FULL|LTO_CLANG_THIN|KSU|KSU_SUSFS|BBG|REKERNEL|NOMOUNT|TCP_CONG_BBR3|DEFAULT_TCP_CONG|KPM|LOCALVERSION)' \
+      "$KR/out/android13-5.15/common/.config" | grep -v '^CONFIG_LOCALVERSION_AUTO' > "$res/config-key.txt"
   ( cd "$res" && sha256sum Image Image.gz Image.lz4 2>/dev/null > SHA256SUMS.txt || true )
   log "BUILD OK（LTO=$LTO）产物: $res"
   ls -l "$res"

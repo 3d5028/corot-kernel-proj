@@ -63,4 +63,4 @@ su -c 'dd if=/dev/block/by-name/boot_a of=/sdcard/Download/boot_a-current.img bs
 # 刷
 su -c 'dd if=.../Image of=/dev/block/by-name/boot_a bs=4M'  # 或 AnyKernel3 zip
 ```
-刷后：`uname -r` 看版本、`dmesg | grep -i 'Unknown symbol\|disagree\|CFI'` 空、`lsmod | wc -l ≈ 418`、`su -c id` = `u:r:ksu:s0`、WiFi/BT/GPS、`cat /sys/block/zram0/comp_algorithm`。
+刷后：`uname -r` 应为标准 KMI 串 `5.15.227-android13-8-g<基线SHA前12位>`（ECS 由 `one_shot_build.sh` 写 `$K/.scmversion` 生成；CI 侧 `version` 留空、由 kleaf 从真实 git 树产出同格式。出现自创后缀说明流程被绕过，见 docs/upstream-sync.md §6.9）、`dmesg | grep -i 'Unknown symbol\|disagree\|CFI'` 空、`lsmod | wc -l ≈ 418`、`su -c id` = `u:r:ksu:s0`、WiFi/BT/GPS、`cat /sys/block/zram0/comp_algorithm`。

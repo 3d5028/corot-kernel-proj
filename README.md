@@ -10,6 +10,7 @@
 面向 **Redmi K60 Ultra / MT6985 / corot（23078RKD5C）** 的 Android 13-5.15 GKI 内核项目工程：一键云端部署、thin 级 LTO 验证 CI、复用脚本与踩坑记录。
 
 - 设备：corot，HyperOS（Android 13 基座），slot `_a`，现跑内核 `5.15.227-Ecstasy-v1.2`（本项目 full-LTO v3，KSU 35198 / uapi 7）
+  - ⚠️ 该版本串里的 `Ecstasy` 是 v3 构建时在 ECS 上**手工**写进 `gki_defconfig` 的自创后缀，无出处、无功能作用，且与本项目的 stock 伪装方向相反（stock/GKI 合法样式是 `5.15.227-android13-8-g<基线SHA>`）。已从流程中移除：`one_shot_build.sh` 现改用上游正式入口 `.scmversion` 拼标准串，CI 侧 `version` 输入留空由 kleaf 自动产出同一格式，两边可互相复现；下次重编刷入后 `uname -r` 即为标准串（详见 docs/upstream-sync.md §6.9）。
 - 源码基线：AOSP `kernel/common` 分支 `android13-5.15-lts`，固定 `SUBLEVEL=227`（`8b79ce9d`，2026-12-21）
 - 编译器：**apt clang-18（回退 clang-14）**，已实测 thin/full LTO 均可编译且可启动；不再 clone 官方 clang（ECS 到 googlesource 不通 + LFS 巨慢，见 docs/ECS-PITFALLS-2026-12-30.md）
 - 根方案：SukiSU-Nova `builtin` 分支（4bec532，2026-11-16）+ SUSFS，自签证书（711B / `392b8056…`）内置进 KernelSU 管理器签名表（内核据此认证管理器）；uapi 7 / 版本 35198 由 `kernel_patches/ksu-uapi7-uid-policy.patch` 手工对齐

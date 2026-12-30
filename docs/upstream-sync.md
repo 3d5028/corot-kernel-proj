@@ -255,3 +255,84 @@ su -c 'dd if=/dev/block/by-name/boot_a of=/sdcard/Download/boot_a-backup-$(date 
 | 今日 CI 冒烟 4 次 | `52745540100` fail（抓到 CI/ECS 源码分歧）→ `52746759880` fail（我的断言路径写错）→ **`52748135500` success（22m12s，KPM=off 全开）** → **`52752616858` success（KPM=on 全开）** |
 | KPM=on 真生效证据 | 日志含 `KPM 功能: enabled (开启)`、`echo CONFIG_KPM=y >> DEFCONFIG`、KSU 侧 `-- KPM is enabled` |
 | 12-29 旧冒烟 | `52519854750` success（本文档前述，已复核确实存在） |
+
+### 6.9 内核版本串自创字段 `Ecstasy` 的追查与纠正（2026-12-30 实测）
+
+设备当前 `uname -r` = `5.15.227-Ecstasy-v1.2`。追查该字段来源，结论：
+**是本项目 v3 构建时在 ECS 上手工写进 `gki_defconfig` 的自创后缀，无出处、无功能作用。**
+
+排除取证（本次全部重跑）：
+
+| 查证对象 | 方法 | 结果 |
+|---|---|---|
+| 三仓工作区 | `grep -rni ecstasy ~/repos/`（绝对路径，跟随符号链接） | 仅命中本项目 2 处文档，代码/脚本 0 |
+| 三仓 git 全历史 | `git log --all -S'Ecstasy'` / `--grep`（大小写不敏感） | 0 提交 |
+| 上游 `zzh20188/dev`、`WildKernels/dev` | 各自 clone 后 grep | 0 |
+| `build.yml` / `ci-thin-verify.yml` | `grep LOCALVERSION` | 只有 `inputs.version` → `CLEAN_VERSION` 的改写逻辑，无硬编码值 |
+| 4 次 CI run 的 `inputs.version` | `gh api .../.inputs` | 均为空 → 非 CI 注入 |
+| `one_shot_build.sh`（改前） | `grep -c CONFIG_LOCALVERSION` | 0：脚本从不写版本后缀 |
+| `config/stock_defconfig` | 第 34 行 | `CONFIG_LOCALVERSION=""` |
+| `~/.bash_history`、operit 记忆、`docs/tmp_ecs/`、`~/gki-fix` | grep | 0 |
+| 各历史产物 `strings` | 提取 UTS 串 | v3 之前是 `5.15.227-android13-8-g8b79ce9d4644`；只有 v3 是 `-Ecstasy-v1.2` |
+
+标准串的生成机制（读上游真源，非推断）：
+
+- AOSP `android13-5.15-lts` 的 `gki_defconfig` **不含任何 `CONFIG_LOCALVERSION` 行**
+  （实测 `grep -c LOCALVERSION` = 0），所以 `build.yml` 里那句 `sed CONFIG_LOCALVERSION`
+  在 `version` 留空时是**无操作**；且 `init/Kconfig` 中 `config LOCALVERSION_AUTO` 是 `default y`。
+- 上游 `scripts/setlocalversion`：先 `collect_files localversion*` + `${CONFIG_LOCALVERSION}${LOCALVERSION}`，
+  再当 `CONFIG_LOCALVERSION_AUTO=y` 时追加 `scm_version`；`scm_version()` 开头
+  `if test -e .scmversion; then cat .scmversion; return; fi`，否则在有 git 树时
+  `printf -${android_release}-${kmi_generation}` 再接 `-g$(head|cut -c1-12)`。
+- `android13` 取自 `build.config.constants` 的 `BRANCH`，`8` 取自 `build.config.common` 的
+  `KMI_GENERATION=8`。CI 日志 run `52748135500` 第 9137 行实证产物为
+  `Linux version 5.15.227-android13-8-g8b79ce9d4644`（源码 `REMOTE_BRANCH: 8b79ce9d46441da0…`）。
+
+**为什么 ECS 之前生不出这个串**：`one_shot_build.sh` 用 tarball 解包（`+archive/<branch>.tar.gz`），
+树内**没有 `.git`**，`git rev-parse --verify HEAD` 失败 → `scm_version` 返回空 → 只剩裸 `5.15.227`。
+当时为了让版本串"有内容"，就直接手工塞了个花名后缀 —— 这一步不在任何可复现流程里，
+违反"CI ↔ ECS 相互复现"的约定。
+
+影响面（实测）：
+
+1. 纯标识字段，无功能作用；不参与 `CONFIG_MODVERSIONS` 的符号 CRC 计算，改它不会重现 LZ4 那次 bootloop。
+2. 本机 240 个 vendor `.ko` 的 vermagic 是 `5.15.180-android13-8-g95d07c485b77`，与本 kernels
+   的 `5.15.227-*` 本就不同；419 个模块正常加载，`dmesg` 中 `version magic` /
+   `disagrees about version` 各 0 条，`CONFIG_MODULE_FORCE_LOAD` 未开、也无
+   `ignore_vermagic` 参数 —— 即该后缀对模块加载不起实际阻断作用。
+3. 与伪装方向相反：stock/GKI 合法样式是 `5.15.227-android13-8-g<sha>`，
+   `-Ecstasy-v1.2` 一眼是自编译内核，削弱 `stock_defconfig` 伪装的意义。
+
+已实施的纠正：
+
+| 改动 | 位置 |
+|---|---|
+| tarball 改为**按基线 SHA 取**（`+archive/${KERNEL_BASE_SHA}.tar.gz`），使 hash 与源码真实一致 | `one_shot_build.sh` `fetch_source` |
+| 镜像回退时用 `git ls-remote` 取分支真实 tip 覆盖 `KERNEL_BASE_SHA`，不硬编码 | 同上 |
+| 写入 `$K/.scmversion` = `-android13-8-g<sha12>`（上游正式入口），并置 `CONFIG_LOCALVERSION=""`、显式 `CONFIG_LOCALVERSION_AUTO=y`、清除残留 `localversion*` | `fix_build_cfg` |
+| 新增 `KERNEL_BASE_SHA` / `KMI_GENERATION` / `ANDROID_RELEASE` 环境开关；同步基线时三者一起改 | 变量区 |
+| 缓存树沿用 `$WORK/.kernel-base-sha` 记录，避免 hash 与实际源码不符 | `fetch_source` |
+| preflight 断言 `.scmversion` 内容、`CONFIG_LOCALVERSION=""`、`AUTO=y`、无残留 `localversion*` | `preflight` |
+| 产物硬校验：`strings Image` 提取 `5.15.227-android13-8-g[0-9a-f]{12}` 并与期望串比对，不符即 fail | `run_build` |
+| `config-key.txt` 纳入 `CONFIG_LOCALVERSION`（排除 `LOCALVERSION_AUTO`）留痕 | `run_build` |
+
+CI 侧**无需改动**：`ci-thin-verify.yml` 已是 `version: ""`，由 kleaf 从真实 git 树自动产出同格式串。
+
+验证（离线，不占 ECS/不刷机）：
+
+**复现前提**：CI 走 repo manifest 的分支 tip，ECS 走 `KERNEL_BASE_SHA` 固定值 —— 两者的
+`-android13-8-` 格式恒同，但 `g<hash>` 段只在基线一致时相同。同步内核基线时，
+把 `one_shot_build.sh` 的 `KERNEL_BASE_SHA` 改成 CI 当时 `REMOTE_BRANCH` 报出的 SHA
+（两者不一致时版本串不同属正常，不是 bug）。
+
+- 取上游真实 `scripts/setlocalversion` + 真实 AOSP `gki_defconfig`，用脚本中**实际代码段**跑端到端：
+  产出后缀 `-android13-8-g8b79ce9d4644`，拼出 `5.15.227-android13-8-g8b79ce9d4644`
+  与 CI 实测串**逐字符相等** → PASS。
+- 负例（把 defconfig 改回 `CONFIG_LOCALVERSION="-Ecstasy-v1.2"` + `AUTO` 关闭 + 无 `.scmversion`）：
+  三条 preflight 断言全部命中 → 防呆有效。
+- 反例验证了 `CONFIG_LOCALVERSION_AUTO` 置 `n` 的危害：上游会走 `scm=$(scm_version --short)`
+  再 `res="$res${scm:++}"`，非空 `.scmversion` 被替换成单个 `+`（实测输出 `"+"`），
+  后缀直接丢失 —— 所以必须保持 `AUTO=y`。
+
+未验证：改后 ECS 实际编译产物（需开 ECS）、以及刷机后 `uname -r`。设备当前仍跑
+`5.15.227-Ecstasy-v1.2`，需重新编译并刷入才会变成标准串。
