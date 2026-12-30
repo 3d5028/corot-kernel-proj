@@ -85,11 +85,17 @@ apt_install() {
   if apt-cache show clang-18 >/dev/null 2>&1; then clang_pkg="clang-18 lld-18"; else clang_pkg="clang-14 lld-14"; fi
   apt-get install -y -qq "${pkgs[@]}" $clang_pkg >>"$LOGS/apt.log" 2>&1 \
     || die "apt install 失败（看 $LOGS/apt.log）"
-  local c
+  # Ubuntu 24.04 的 clang-18 包只提供 `clang-18`，没有无版本号的 `clang`；
+  # 内核 build.sh 需要 `clang`，所以补一条软链到 /usr/local/bin。
+  local c path
   for c in clang ld.lld ccache zip python3 git curl patch; do
+    if ! command -v "$c" >/dev/null; then
+      path=$(ls /usr/bin/$c-18 /usr/bin/$c-14 2>/dev/null | head -1 || true)
+      [ -n "$path" ] && ln -sfn "$path" "/usr/local/bin/$c"
+    fi
     command -v "$c" >/dev/null || die "缺少宿主工具: $c"
   done
-  log "apt OK: $(clang --version | head -1)"
+  log "apt OK: $(clang --version | head -1)  (clang=$(command -v clang))"
 }
 
 # ---------------------------------------------------------------- 1. 内核源码
@@ -150,7 +156,7 @@ fetch_ksu() {
     git_try SUSFS4KSU "$WS/susfs4ksu" gki-android13-5.15 \
       "https://gitlab.com/simonpunk/susfs4ksu.git"
   fi
-  [ -x "$WS/scripts/susfs_fixes/apply.sh" ] || die "缺少 $WS/scripts/susfs_fixes/apply.sh"
+  [ -f "$WS/scripts/susfs_fixes/apply.sh" ] || die "缺少 $WS/scripts/susfs_fixes/apply.sh"
   ( cd "$KR" && ANDROID_VERSION=android13 KERNEL_VERSION=5.15 KSU_VARIANT=SukiSU \
       OS_PATCH_LEVEL=lts SUB_LEVEL=227 KERNEL_ROOT=$KR SUSFS4KSU=$WS/susfs4ksu \
       KERNEL_PATCHES=$WS/kernel_patches ZZH_PATCHES=$WS LEGACY_SUKISU_CONFIG= \
@@ -235,10 +241,18 @@ apply_all_features() {
     [ -f "$cand" ] && { bp=$cand; break; }
   done
   [ -n "$bp" ] || die "找不到 BBRv3 补丁（$wsn）"
-  ( cd "$K" && patch -p1 --no-backup-if-mismatch < "$bp" ) >>"$LOGS/feat.log" 2>&1 \
-    || die "BBRv3 补丁应用失败（看 $LOGS/feat.log）"
-  grep -q 'config TCP_CONG_BBR3' "$K/net/ipv4/Kconfig" || die "BBRv3 未进树（TCP_CONG_BBR3 Kconfig 缺失）"
-  log "  BBRv3 OK ($(basename "$bp"))"
+  # 可重入：上次已经打过就跳过（patch 对已应用补丁会问 -R 并产生 .rej）
+  if grep -q 'config TCP_CONG_BBR3' "$K/net/ipv4/Kconfig"; then
+    log "  BBRv3 已在树中，跳过"
+  else
+    ( cd "$K" && patch -p1 --no-backup-if-mismatch < "$bp" ) >>"$LOGS/feat.log" 2>&1 \
+      || die "BBRv3 补丁应用失败（看 $LOGS/feat.log）"
+    grep -q 'config TCP_CONG_BBR3' "$K/net/ipv4/Kconfig" \
+      || die "BBRv3 未进树（TCP_CONG_BBR3 Kconfig 缺失）"
+    log "  BBRv3 OK ($(basename "$bp"))"
+  fi
+  # 清掉上次失败留下的 .rej（本次已成功重打/跳过）
+  find "$K" -name '*.rej' -delete 2>/dev/null || true
   local c
   for c in IP_SET IP_SET_BITMAP_IP IP_SET_BITMAP_IPMAC IP_SET_BITMAP_PORT \
            IP_SET_HASH_IP IP_SET_HASH_IPMARK IP_SET_HASH_IPPORT IP_SET_HASH_IPPORTIP \

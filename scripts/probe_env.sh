@@ -29,18 +29,30 @@ SOURCES=(
   "NOMOUNT|https://github.com/maxsteeel/nomount|https://github.com/maxsteeel/nomount"
 )
 
-# 速度探针：对 URL 发 Range GET 取前 256KB，返回「http码 耗时(ms) 速率(KB/s)」
+# 可达性探针：先 HEAD 看状态码（不下载正文，对不支持 Range 的源也准）；
+# 再（仅当服务端支持 Range）用 256KB 区间估算速率，供选边用。
+# 打印：<http码> <HEAD耗时s> <KB/s>  （速率未测到记 0）
 probe_one() {
-  local url=$1 out code ms bytes kbps body=/tmp/probe.$$.part
-  out=$(timeout 25 curl -sSL --connect-timeout 6 --max-time 20 \
-        -r 0-262143 -o "$body" -w '%{http_code} %{time_total} %{size_download}' \
-        "$url" 2>/dev/null) || { rm -f "$body"; echo "000 0 0"; return; }
-  code=${out%% *}; rest=${out#* }; ms=${rest%% *}; bytes=${rest##* }
-  rm -f "$body"
+  local url=$1 body=/tmp/probe.$$.part
+  local code t tmp ar
+  # 1) HEAD：codeload 这种不支持 Range 的源也能正确判断
+  tmp=$(timeout 25 curl -sS -I --connect-timeout 8 --max-time 20 \
+        -o /dev/null -w '%{http_code} %{time_total}' "$url" 2>/dev/null) || tmp="000 0"
+  code=${tmp%% *}; t=${tmp##* }
+  # 2) 只有支持 Range 才测速率；不支持就直接用 HEAD 结果，速率记 0
+  ar=$(timeout 25 curl -sS -I --connect-timeout 8 --max-time 20 "$url" 2>/dev/null \
+        | tr -d '\r' | awk 'tolower($1)=="accept-ranges:"{print $2}' | head -1)
   local kbps=0
-  awk -v m="$ms" -v b="$bytes" 'BEGIN{ if (m+0>0) printf "%.0f", (b/1024)/(m+0) }' > /tmp/kbps.$$ 2>/dev/null || true
-  kbps=$(cat /tmp/kbps.$$ 2>/dev/null || echo 0); rm -f /tmp/kbps.$$
-  echo "$code $ms $kbps"
+  if [ "$ar" = "bytes" ]; then
+    local out bytes tm
+    out=$(timeout 25 curl -sSL --connect-timeout 8 --max-time 20 \
+          -r 0-262143 -o "$body" -w '%{size_download} %{time_total}' "$url" 2>/dev/null) || out=""
+    bytes=${out%% *}; tm=${out##* }
+    rm -f "$body"
+    [ -n "$bytes" ] && [ -n "$tm" ] && \
+      kbps=$(awk -v b="$bytes" -v m="$tm" 'BEGIN{ if (m+0>0) printf "%.0f", (b/1024)/(m+0); else printf "0" }')
+  fi
+  echo "$code $t $kbps"
 }
 
 main() {
@@ -69,8 +81,9 @@ main() {
     else
       # 两边都通：选快的一边（速率大）
       local so sm
-      so=$(echo "$po" | awk '{print $3}'); sm=$(echo "$pm" | awk '{print $3}')
-      if [ "${so:-0}" -ge "${sm:-0}" ]; then echo "${key}_URL=$choose_o" >> "$CACHE"
+      so=$(echo "$po" | awk '{print $3+0}'); sm=$(echo "$pm" | awk '{print $3+0}')
+      so=${so:-0}; sm=${sm:-0}
+      if [ "$so" -ge "$sm" ]; then echo "${key}_URL=$choose_o" >> "$CACHE"
       else echo "${key}_URL=$choose_m" >> "$CACHE"; fi
     fi
   done
