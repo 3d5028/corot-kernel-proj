@@ -165,3 +165,30 @@ cd ~/repos/SukiSU-Nova && git fetch upstream main && git merge upstream/main
 | AOSP `android13-5.15-lts` | `8b79ce9d`（=我们的基线，SUBLEVEL 227） | **无新 stable** |
 | kernel.org 5.15 | 仍 5.15.227 | 无需重编 |
 | `ShirkNeko/susfs4ksu`、`simonpunk/susfs4ksu`(GitHub) | **GitHub 侧仓库 404**；GitLab `simonpunk/susfs4ksu` 的 `gki-android13-5.15` 正常（`021f562e`） | `build.yml` 第一步克隆必然失败后回退 GitLab，行为正确但白等 5 次重试；ECS 侧一直直接用 GitLab，无影响 |
+
+### 6.5 冒烟测试抓到的关键分歧（run 52745540100，已修复）
+
+**CI 与 ECS 之前编的 KernelSU 不是同一棵树。**证据链：
+
+1. `build.yml` 通过 `curl …/SukiSU-Nova/SukiSU-Nova/main/kernel/setup.sh | bash "-s builtin"` 装内核，
+   而该 `setup.sh` 里克隆的是 **`https://git.nya.shirkneko.top:20003/shirkneko/SukiSU`**（私有站），
+   不是 GitHub 的 `SukiSU-Nova/SukiSU-Nova`。
+2. 私有站的 `builtin` 已是 **main 新布局**：无 `ksu_main.c`（改名 `ksu.c`）、
+   **已自带 `policy/uid_policy.c/h`**、KSU 提交日期 2026-12-17 19:05。
+3. GitHub 的 `builtin`（`4bec532d`，2026-11-16）是**旧布局**：有 `ksu_main.c`、uapi 6、无 `uid_policy`，
+   需要我们的 `ksu-uapi7-uid-policy.patch`。ECS `one_shot_build.sh` 一直 clone 的是这一份。
+4. `setup.sh` 用 `git checkout "$1" || echo "[-] Checkout default branch"`，**参数传入形态不对时会静默回落**，
+   所以 CI 拿到 main 布局却不报错 —— 补丁打不上（`uid_policy.c already exists`）才发现。
+
+**影响**：CI 冒烟产物是 uapi 6 内核，与设备在跑的 full 成品（uapi 7 / 35198）不同根，
+「CI 通过」当时并不能证明 ECS 成品的那套源码没问题。
+
+**修复（本轮）**：
+- `build.yml` 新增「对齐 corot KernelSU 固定提交（与 ECS 同源）」：从 `3d5028/SukiSU-Nova`
+  fetch 后 `checkout --detach 4bec532d`，并断言 HEAD 相同 + `ksu_main.c` 存在。
+- uapi 7 步骤加布局守卫：缺 `ksu_main.c` 或已存在 `policy/uid_policy.c` 直接报错，绝不打半套补丁。
+- `one_shot_build.sh` 改为先 clone `3d5028/SukiSU-Nova`（fork，不会被上游移动）再回落上游，
+  并同样钉住 `KSU_SHA=4bec532d` + 校验 `ksu_main.c`。
+
+> 结论：跟进上游 `builtin`/`main` 变化时，**不要相信 setup.sh 的静默回落**；
+> 先 `git ls-remote` 私有站（若可达）或直接对比 GitHub 分支树，再决定补丁是否重做。
