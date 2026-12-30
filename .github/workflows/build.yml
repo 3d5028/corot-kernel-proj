@@ -666,6 +666,10 @@ jobs:
           grep -q 'KERNEL_SU_UAPI_VERSION, 6' kernel/include/uapi/supercall.h \
             || { echo "::error::预期 uapi 6 树，实际不是（可能 fork 的 builtin 已被移动）"; exit 1; }
           echo "[+] KernelSU 已对齐 corot 固定提交: $HEAD_NOW"
+          # 「添加 KernelSU」步骤记录的日期属于 setup.sh 回落的那棵树，刷新为实际构建树
+          KSU_LATEST_COMMIT_DATE=$(git log -1 --date=format:'%Y-%m-%d %H:%M:%S %z' --format='%cd')
+          echo "KSU_LATEST_COMMIT_DATE=$KSU_LATEST_COMMIT_DATE" >> "$GITHUB_ENV"
+          echo "[+] 实际构建 KernelSU 提交日期: $KSU_LATEST_COMMIT_DATE"
 
       # 与 ECS one_shot_build.sh 保持同一流程：给 SukiSU builtin 内核树打 uapi 7 /
       # uid_policy 移植补丁（上游 builtin 分支只有 uapi 6，Nova 管理器 v3.0.1 需 uapi 7）。
