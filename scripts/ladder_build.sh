@@ -16,7 +16,16 @@ WS=${WS:-/root/GKI_KernelSU_SUSFS}
 LOGROOT=${LOGROOT:-/root/build/ladder}
 CERT=${CERT:-/root/cert.der}
 DEFCONFIG=$COMMON/arch/arm64/configs/gki_defconfig
-CLANG_DIR=${CLANG_DIR:-/root/build/clang-r450784e}
+# 工具链：优先用 one_shot_build.sh 建的软链（指向 apt clang），否则直接用系统 clang 目录
+if [ -z "${CLANG_DIR:-}" ]; then
+  for c in /root/build/android13-5.15-227/prebuilts/clang/host/linux-x86/clang-r450784e; do
+    [ -x "$c/bin/clang" ] && { CLANG_DIR=$(readlink -f "$c"); break; }
+  done
+fi
+if [ -z "${CLANG_DIR:-}" ] && command -v clang >/dev/null; then
+  CLANG_DIR=$(dirname "$(dirname "$(readlink -f "$(command -v clang)")")")
+fi
+CLANG_DIR=${CLANG_DIR:-/usr/lib/llvm-18}
 mkdir -p "$LOGROOT"
 
 log() { echo "[$(date +%T)] $*" | tee -a "$LOGROOT/ladder.log"; }
@@ -43,7 +52,8 @@ preflight() {
     [ -f "$CERT" ] || { echo "PREFLIGHT-FAIL missing $CERT"; exit 2; }
     sha256sum "$CERT"
     [ "$(wc -c < "$CERT")" = "711" ] || { echo "PREFLIGHT-FAIL cert size !=711"; exit 2; }
-    for f in "$KR/build/build.sh" "$KR/build/kernel/build.sh" \
+    # 注：kernel_build 仓只有 build.sh（没有 kernel/build.sh），2026-12-30 纠正。
+    for f in "$KR/build/build.sh" \
              "$COMMON/build.config.gki.aarch64" "$COMMON/build.config.gki" \
              "$DEFCONFIG" "$COMMON/kernel/Makefile"; do
       [ -e "$f" ] || { echo "PREFLIGHT-FAIL missing $f"; exit 2; }
@@ -56,9 +66,9 @@ preflight() {
     grep -rn 'aligned-manager' "$KR/KernelSU/kernel/" >/dev/null 2>&1 \
       || { echo "PREFLIGHT-FAIL 签名证书未写入 KernelSU（需要先写 apk_sign.c）"; exit 2; }
     echo "签名证书写入 OK"
-    [ -x "$CLANG_DIR/bin/clang" ] || { echo "PREFLIGHT-FAIL official clang-r450784e NOT FOUND at $CLANG_DIR"; exit 2; }
+    [ -x "$CLANG_DIR/bin/clang" ] || { echo "PREFLIGHT-FAIL clang NOT FOUND at $CLANG_DIR"; exit 2; }
     "$CLANG_DIR/bin/clang" --version | head -2
-    "$CLANG_DIR/bin/clang" --version | grep -q '14\.0\.7' || { echo "PREFLIGHT-FAIL clang != 14.0.7"; exit 2; }
+    echo "clang at $CLANG_DIR（不硬校验版本号）"
     for t in ld.lld llvm-ar llvm-nm llvm-objcopy llvm-strip; do
       [ -e "$CLANG_DIR/bin/$t" ] || { echo "PREFLIGHT-FAIL missing $t"; exit 2; }
     done

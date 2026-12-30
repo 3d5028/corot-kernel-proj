@@ -10,7 +10,8 @@
 #  1) 官方 + 镜像双线：每个下载按「官方 → 镜像」回退，任一 URL 失败立刻切下一个。
 #  2) 任何一步出错立刻 die 并打印原因（没有静默卡死、没有 || true 吞错）。
 #  3) 所有网络操作都有硬超时，不允许无限等待。
-#  4) 工具链用 apt clang-14（没有则 clang-18），不克隆 clang 预编译包、不拉 LFS。
+#  4) 工具链用 apt clang-18（已实测可编 full LTO 且可启动，与 CI 一致）；
+#     失败时回退 clang-14。不克隆 clang 预编译包、不拉 LFS。
 set -Eeuo pipefail
 
 WORK=${WORK:-/root/build}
@@ -81,7 +82,7 @@ apt_install() {
               libncurses-dev libssl-dev python3 python3-magic unzip zip zstd
               curl wget git ca-certificates patch)
   local clang_pkg
-  if apt-cache show clang-14 >/dev/null 2>&1; then clang_pkg="clang-14 lld-14"; else clang_pkg="clang-18 lld-18"; fi
+  if apt-cache show clang-18 >/dev/null 2>&1; then clang_pkg="clang-18 lld-18"; else clang_pkg="clang-14 lld-14"; fi
   apt-get install -y -qq "${pkgs[@]}" $clang_pkg >>"$LOGS/apt.log" 2>&1 \
     || die "apt install 失败（看 $LOGS/apt.log）"
   local c
@@ -147,8 +148,7 @@ fetch_ksu() {
   grep -q 'kernelsu' "$K/drivers/Makefile" || die "drivers/Makefile 未含 kernelsu"
   if [ ! -d "$WS/susfs4ksu" ]; then
     git_try SUSFS4KSU "$WS/susfs4ksu" gki-android13-5.15 \
-      "https://gitlab.com/simonpunk/susfs4ksu.git" \
-      "https://github.com/simonpunk/susfs4ksu.git"
+      "https://gitlab.com/simonpunk/susfs4ksu.git"
   fi
   [ -x "$WS/scripts/susfs_fixes/apply.sh" ] || die "缺少 $WS/scripts/susfs_fixes/apply.sh"
   ( cd "$KR" && ANDROID_VERSION=android13 KERNEL_VERSION=5.15 KSU_VARIANT=SukiSU \

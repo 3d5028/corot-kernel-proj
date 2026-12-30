@@ -22,7 +22,7 @@ SOURCES=(
   "KERNEL_BUILD|https://android.googlesource.com/kernel/prebuilts/build|https://github.com/aosp-mirror-neo/kernel_build"
   "BUILD_TOOLS|https://android.googlesource.com/kernel/prebuilts/build-tools|https://github.com/aosp-mirror-neo/kernel_prebuilts_build-tools"
   "KSU_BUILTIN|https://github.com/SukiSU-Nova/SukiSU-Nova|https://git.nya.shirkneko.top:20003/shirkneko/SukiSU"
-  "SUSFS4KSU|https://gitlab.com/simonpunk/susfs4ksu|https://github.com/simonpunk/susfs4ksu"
+  "SUSFS4KSU|https://gitlab.com/simonpunk/susfs4ksu|-|"
   "KERNEL_PATCHES|https://github.com/WildKernels/kernel_patches|https://github.com/WildKernels/kernel_patches"
   "BBG|https://github.com/vc-teahouse/Baseband-guard|https://github.com/vc-teahouse/Baseband-guard"
   "REKERNEL|https://github.com/Sakion-Team/Re-Kernel|https://github.com/Sakion-Team/Re-Kernel"
@@ -51,7 +51,9 @@ main() {
   for entry in "${SOURCES[@]}"; do
     key=${entry%%|*}; entry=${entry#*|}; o=${entry%%|*}; m=${entry#*|}
     local po pm
-    po=$(probe_one "$o"); pm=$(probe_one "$m")
+    [ "$o" = "-" ] && po="000 0 0" || po=$(probe_one "$o")
+    [ "$m" = "-" ] && pm="000 0 0" || pm=$(probe_one "$m")
+    [ "$o" = "$m" ] && pm="$po"
     printf '%-14s 官方 [%s] %s  镜像 [%s] %s\n' "$key" "${po%% *}" "${po}" "${pm%% *}" "$pm" \
       | tee -a "$LOGS/probe.log"
     # 选：http 200/206 且 速率>50KB/s → 计入

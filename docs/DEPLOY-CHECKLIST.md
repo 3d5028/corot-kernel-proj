@@ -11,7 +11,8 @@ scp -r scripts root@<ECS_IP>:/root/build-scripts/
 ssh root@<ECS_IP>
 
 # 1) 环境 + 依赖 + 源码 + 工具链 + KSU/SUSFS
-bash /root/build-scripts/ecs_bootstrap.sh --preflight-only
+bash /root/build-scripts/probe_env.sh     # 先探针：ECS 实网测各源可达性
+bash /root/build-scripts/one_shot_build.sh preflight
 
 # 2) 预检
 bash /root/build-scripts/ladder_build.sh preflight
@@ -25,8 +26,8 @@ nohup setsid bash /root/build-scripts/ladder_build.sh > /root/build/ladder/run.o
 | 项 | 命令 | 期望 |
 |---|---|---|
 | 内核源码版本 | `grep '^SUBLEVEL' /root/build/android13-5.15-227/common/Makefile` | `SUBLEVEL = 227` |
-| 编译器 | `/root/build/clang-r450784e/bin/clang --version` | `14.0.7`（`based on r450784e`） |
-| 工具链链接 | `ls -l /root/build/android13-5.15-227/prebuilts/clang/host/linux-x86/clang-r450784e` | 指向 `/root/build/clang-r450784e` |
+| 编译器 | `clang --version` | apt clang-18（无则 clang-14），不做版本号硬校验 |
+| 工具链链接 | `ls -l /root/build/android13-5.15-227/prebuilts/clang/host/linux-x86/clang-r450784e` | 指向 apt clang 目录（如 `/usr/lib/llvm-18`） |
 | DNS/网络 | `curl -sI https://codeload.github.com` / `git ls-remote` | 200/正常（**注意 raw.githubusercontent 曾 reset**） |
 | KernelSU | `git -C /root/build/android13-5.15-227/KernelSU branch --show-current` | `builtin` |
 | 写入签名证书 | `grep -rn aligned-manager /root/build/android13-5.15-227/KernelSU/kernel/` | 有 1 处（711/392b…） |
