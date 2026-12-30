@@ -164,11 +164,11 @@ fetch_ksu() {
   fi
 }
 
-# ---------------------------------------------------------------- 4. 证书烘焙
-bake_cert() {
+# ------------------------------------------------ 4. 写入签名证书（apk_sign.c 内置签名表）
+write_sign_cert() {
   local der=${CERT:-$WORK/cert.der}
   if [ ! -f "$der" ]; then
-    log "WARN: $der 不存在，跳过证书烘焙（自签管理器不会被内核加冕）"
+    log "WARN: $der 不存在，跳过写入签名证书（自签管理器不会被内核认证）"
     return
   fi
   python3 - "$KR" "$der" <<'PY'
@@ -182,9 +182,9 @@ for cand in pathlib.Path(kr, "KernelSU").rglob("apk_sign.*"):
     if not m: continue
     entry = '    { 0x%x, "%s" }, // aligned-manager\n' % (size, sha)
     cand.write_text(txt[:m.end()] + "\n" + entry + txt[m.end():])
-    print("baked", cand, size, sha[:16]); break
+    print("written", cand, size, sha[:16]); break
 PY
-  grep -rqs 'aligned-manager' "$KR/KernelSU/kernel/" && log "证书烘焙 OK" || log "WARN: 证书未写进内核源码"
+  grep -rqs 'aligned-manager' "$KR/KernelSU/kernel/" && log "写入签名证书 OK" || log "WARN: 证书未写进内核源码"
 }
 
 cfg_set() { # cfg_set CONFIG_X y|'"str"'
@@ -296,7 +296,7 @@ preflight() {
   [ -e "$K/security/baseband-guard" ] || { log "FAIL BBG 未进树"; ok=1; }
   [ -e "$K/fs/nomount" ] || { log "FAIL NoMount 未进树"; ok=1; }
   [ -f "$K/drivers/rekernel/Makefile" ] || { log "FAIL Re-Kernel 未进树"; ok=1; }
-  grep -rqs 'aligned-manager' "$KR/KernelSU/kernel/" || log "WARN 证书未烘焙"
+  grep -rqs 'aligned-manager' "$KR/KernelSU/kernel/" || log "WARN 签名证书未写入"
   local rej; rej=$(find "$K" -name '*.rej' 2>/dev/null | wc -l)
   [ "$rej" = 0 ] || log "WARN: $rej 个 .rej 残留"
   if [ $ok = 0 ]; then log "PREFLIGHT PASS"; return 0; else log "PREFLIGHT FAIL"; return 1; fi
@@ -339,7 +339,7 @@ main() {
   fetch_source
   fetch_buildsys
   fetch_ksu
-  bake_cert
+  write_sign_cert
   fix_build_cfg
   apply_all_features
   preflight || exit 2

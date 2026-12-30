@@ -693,7 +693,7 @@
 5. uclamp 接口核实（15）：找到真实写入口后再谈策略下发。
 
 **第二梯队（刷全功能包后验收，包已编好在手边）**
-6. 刷 `52436474562`（thin 全功能：BBG+网络增强 BBRv3+Re-Kernel）：验收 `lsmod`≈417、无 CRC、WiFi/BT/GPS、王座加冕、alloclist 重启×2。
+6. 刷 `52436474562`（thin 全功能：BBG+网络增强 BBRv3+Re-Kernel）：验收 `lsmod`≈417、无 CRC、WiFi/BT/GPS、管理器认证、alloclist 重启×2。
 7. 刷后网络三连（37/38/40）：`tcp_available` 应含 `bbr/bbr3`，切 `bbr3` 与 `fq` 对比 iperf3/延迟；不达标切回 cubic。
 8. I/O 试切 BFQ 对比（45）：预期无感则保持 none。
 

@@ -53,7 +53,7 @@ ln -sfn /usr/lib/llvm-18 $KR/prebuilts/clang/host/linux-x86/clang-r450784e
 #    env: ANDROID_VERSION=android13 KERNEL_VERSION=5.15 KSU_VARIANT=SukiSU \
 #         OS_PATCH_LEVEL=lts SUB_LEVEL=227 KERNEL_ROOT=$KR SUSFS4KSU=$WS/susfs4ksu \
 #         KERNEL_PATCHES=$WS/kp ZZH_PATCHES=$WS LEGACY_SUKISU_CONFIG=
-# 5) 证书烘焙（711B / 392b8056…b8c3）
+# 5) 写入签名证书（711B / 392b8056…b8c3）
 # 6) 功能补丁：BBG(setup.sh in $K) / BBRv3 patch / Re-Kernel(built-in) / NoMount(setup.sh dev)
 # 7) defconfig 与 LSM default（见上表 #6 #7）
 # 8) build.config 调整

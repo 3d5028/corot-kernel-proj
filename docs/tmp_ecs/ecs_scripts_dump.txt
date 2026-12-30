@@ -97,7 +97,7 @@ grep -q "drivers/kernelsu/Kconfig" Kconfig || sed -i "/endmenu/i source \"driver
 echo KSU-LINKED=$(readlink kernelsu)
 # 4) 钉死版本号 35198(main 口径: 30000+4202+996)
 grep -n KSU_VERSION $KR/KernelSU/kernel/Kbuild | head -3 || grep -rn KSU_VERSION $KR/KernelSU/kernel/*.mk $KR/KernelSU/kernel/Makefile 2>/dev/null | head -5
-# 5) 烘焙证书
+# 5) 写入签名证书
 KSU_KCONFIG=$KR/KernelSU/kernel/Kconfig
 printf "%s\n" "cert-size-sha:"; wc -c /root/cert.der; sha256sum /root/cert.der
 ====SPLIT====

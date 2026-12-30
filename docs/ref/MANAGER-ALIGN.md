@@ -1,7 +1,7 @@
 # 管理器与内核完全对齐（最小说明）
 
 > 状态：**签名同编已验证，待刷机签批** —— fork `3d5028/SukiSU-Nova` 的 35198/UAPI7 包已跑通；
-> 根因已实测钉死：此前只对齐版本号，未把自签证书编进内核王座表，故管理器永不加冕、预装永不触发。
+> 根因已实测钉死：此前只对齐版本号，未把自签证书编进内核内置签名证书表（apk_sign），故管理器永不会被认证、预装永不触发。
 > 现 GKI fork 已补三路自适应注入（表/if链，含 nya 树；commit `99758b1`→`63bac1f`→`d71d94d`），
 > 管理器 fork 已回滚闪退改动（`507b7593`）；新内核 run `52354673745` 成功，
 > Image 已核同时含官方串与自签串（见 §5）。刷机仍单独签批，本轮未写分区。 upstream 零推送、零 Issue/PR。
@@ -100,12 +100,12 @@
 - `kernel/manager/apk_sign.c` 的 `apk_sign_keys[]` 是硬编码白名单表（builtin 分支现含
   SukiSU `947ae944…/0x35c` 等 7 把官方钥匙；`main` 分支是单值
   `EXPECTED_SIZE/EXPECTED_HASH`，同样默认官方值）；
-- 王座扫描 `track_throne() → search_manager() → is_manager_apk()` 必须命中表中一把
+- 内核签名表扫描 `track_throne() → search_manager() → is_manager_apk()` 必须命中表中一把
   才 `crown_manager()`，写入 `ksu_manager_appid`；之后 setresuid 预装 fd 与
   seccomp 放行才触发；
 - `dynamic_manager`（扩展 ID 3）只是 ioctl 权限层擦边：`ksu_manager_uid_authorized()`
   在 `manager_appid` 有效或动态名单命中时返回真（故 `flags=0x22`），
-  但不参与王座加冕、不参与预装。
+  但不参与管理器认证、不参与预装。
 
 修复落地（2026-12-29，仅在自有 fork，upstream 零推送）：
 
@@ -117,7 +117,7 @@
 2. 同名 Secrets（`KEYSTORE*` 四项）已复制到 GKI fork，注入步骤的
    `test -n` 前置校验因此能通过；缺任一 secret 会直接报错中止，绝不静默跳过；
 3. 管理器 fork 的闪退改动（`39cea56a`）已回滚（commit `507b7593`），
-   管理器源码恢复 stock，靠王座预装生效，不再进程内补发魔数。
+   管理器源码恢复 stock，靠内核签名表预装生效，不再进程内补发魔数。
 
 实测过程：首次触发（run `52352477911`、二次 `52353466823`）均在注入步骤失败
 （`table not found`）：CI 经 `main` 的 `setup.sh` 实际从 nya 镜像检出 `builtin`，
@@ -128,7 +128,7 @@
 `KernelSU version 35198`、时间戳 `Thu Sep 10 09:11:28 UTC 2026`（与现机 stock 一致）、
 config 6961 行。AnyKernel3 zip `stage3-180-flash.zip`
 （sha256 `59f6faee…`，CRC 通过；`anykernel.sh` 与 stage2 已刷包逐字节一致）。
-注入只加一项，官方钥匙保留，旧官方管理器仍可加冕；刷机仍需单独签批。
+注入只加一项，官方钥匙保留，旧官方管理器仍可认证；刷机仍需单独签批。
 
 下文为历史：动态注册的旧绕法与两次尝试的排障记录。
 
@@ -169,11 +169,11 @@ config 6961 行。AnyKernel3 zip `stage3-180-flash.zip`
   （`manager list` 仍 enabled，`.allowlist` md5 `a38d8c18…` 未变）。
 
 结论：预装在设备上没有发生（管理器 UID 干净进程实测：无 `[ksu_driver]` fd、
-`Seccomp: 0`）。**已实测钉死的根因**：王座扫描 `is_manager_apk()` 只认
+`Seccomp: 0`）。**已实测钉死的根因**：内核签名表扫描 `is_manager_apk()` 只认
 `apk_sign_keys[]` 表内证书，stage2 的 Image 里只有官方串 `947ae944…`，
 自签证书（`711/392b8056…`）从未编入，`ksu_manager_appid` 永远无效，
 故 setresuid 预装与 seccomp 放行永不触发；`dynamic_manager` 仅让 ioctl 返回
-MANAGER 位（`flags 0x22`）。修复即同编：构建时把同一证书注入王座表
+MANAGER 位（`flags 0x22`）。修复即同编：构建时把同一证书注入内置签名证书表（apk_sign）
 （见 §5 开头），管理器用同一证书签名。注入步骤已落 GKI fork（`99758b1`），
 本地以 builtin 源码 + 同一证书 dry-run 插入验证通过；待新 run 出包后核
 Image 同时含两串、刷机后看 dmesg `Crowning manager` 与首页转“已安装”。
@@ -197,7 +197,7 @@ Image 同时含两串、刷机后看 dmesg `Crowning manager` 与首页转“已
 - [x] 首页显示已安装（非“未安装”卡片）—— **已过（2026-12-29 stage3 刷机后实测）**：
       `dmesg.log` `[19.43] Crowning manager: uid=10443`，进程 fd `29 -> anon_inode:[ksu_driver]`，
       sulog `ioctl_grant_root` 连续 retval=0。旧记录（UID 10441 时 flags=0x22 无 fd）已修复；
-      注：`ksud manager list` 仍记旧 UID 10441，王座走包名+证书故不受影响，属陈旧记录。
+      注：`ksud manager list` 仍记旧 UID 10441，内核签名表走包名+证书故不受影响，属陈旧记录。
 - [ ] 重启 2 次后授权名单不丢失（`.allowlist` 大小与条目数稳定）—— **待重启验证**
       （2026-12-29 首启：7064 B / md5 `985ec828…`，uptime ~19 分钟仅经 1 次启动）
 - [ ] `mount_hide / cpu_spoof / umount_paths / version_spoof` 开关有效（UI 内逐项确认；

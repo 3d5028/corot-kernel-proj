@@ -54,8 +54,8 @@ preflight() {
     [ -d "$KR/KernelSU/kernel" ] || { echo "PREFLIGHT-FAIL KernelSU tree missing"; exit 2; }
     echo "KernelSU: $(git -C "$KR/KernelSU" rev-parse --short HEAD 2>/dev/null) branch=$(git -C "$KR/KernelSU" branch --show-current 2>/dev/null)"
     grep -rn 'aligned-manager' "$KR/KernelSU/kernel/" >/dev/null 2>&1 \
-      || { echo "PREFLIGHT-FAIL cert not baked into KernelSU (bake before build)"; exit 2; }
-    echo "cert baked OK"
+      || { echo "PREFLIGHT-FAIL 签名证书未写入 KernelSU（需要先写 apk_sign.c）"; exit 2; }
+    echo "签名证书写入 OK"
     [ -x "$CLANG_DIR/bin/clang" ] || { echo "PREFLIGHT-FAIL official clang-r450784e NOT FOUND at $CLANG_DIR"; exit 2; }
     "$CLANG_DIR/bin/clang" --version | head -2
     "$CLANG_DIR/bin/clang" --version | grep -q '14\.0\.7' || { echo "PREFLIGHT-FAIL clang != 14.0.7"; exit 2; }

@@ -7,8 +7,8 @@
 | 位置 | 内容 | 作用 | 处置建议 |
 |---|---|---|---|
 | 本机（Termux）`~/.config/gh/hosts.yml` | `gh` 的 OAuth token，账号 `3d5028`，scope `gist, read:org, repo, workflow` | `gh` CLI 建仓/推文件/触发 workflow | **不要复制到仓库或 ECS**；换机时 `gh auth login` 重新登录 |
-| GitHub `3d5028/GKI_KernelSU_SUSFS` → Actions Secrets | `KEYSTORE` / `KEYSTORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD` | CI 里给管理器 APK 签名（同编对齐） | 保持；**新仓库 `corot-kernel-proj` 也要建同名 4 个 secret**，否则 SukiSU 烘焙步骤会失败 |
-| 临时 ECS `/root/cert.der` | 自签证书 der（711B，`392b8056…`） | 内核烘焙管理器认证证书 | **可公开**（它只是公钥证书，不含私钥）；不敏感 |
+| GitHub `3d5028/GKI_KernelSU_SUSFS` → Actions Secrets | `KEYSTORE` / `KEYSTORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD` | CI 里给管理器 APK 签名（同编对齐） | 保持；**新仓库 `corot-kernel-proj` 也要建同名 4 个 secret**，否则 SukiSU 写入步骤会失败 |
+| 临时 ECS `/root/cert.der` | 自签证书 der（711B，`392b8056…`） | 内核写入管理器认证证书 | **可公开**（它只是公钥证书，不含私钥）；不敏感 |
 | 临时 ECS `/root/keystore*`（如有） | 私钥 | 签名 | **禁止复制进仓库/共享目录**；释放 ECS 前删除或先确认已不再需要 |
 
 ## 2. 你要做的：给新仓库补 3+1 个 secret
@@ -20,7 +20,7 @@ gh secret set KEY_ALIAS          --repo 3d5028/corot-kernel-proj
 gh secret set KEY_PASSWORD       --repo 3d5028/corot-kernel-proj
 ```
 
-> 来源：`3d5028/SukiSU-Nova` 那边已有同名 secret；如你手上没备份，去 Actions 里看不到 secret 明文，只能重新生成一份 keystore 再**同步改**内核里烘焙的证书（否则管理器不被加冕）。所以：**keystore 原件请线下留一份**（1Password/U盘），别只存 GitHub。
+> 来源：`3d5028/SukiSU-Nova` 那边已有同名 secret；如你手上没备份，去 Actions 里看不到 secret 明文，只能重新生成一份 keystore 再**同步改**内核里写入的证书（否则管理器不被认证）。所以：**keystore 原件请线下留一份**（1Password/U盘），别只存 GitHub。
 
 ## 3. 给 CI 的权限（最小化）
 
@@ -46,4 +46,4 @@ gh auth logout -h github.com && gh auth login
 # 若怀疑泄露：GitHub → Settings → Developer settings → Personal access tokens / OAuth Apps 吊销
 ```
 
-**泄露应急**：吊销 token → `gh auth login` 重登 → 若 keystore 泄了，重新生成 keystore、重编内核（证书烘焙改新值）并重新分发管理器 APK（版本码不动则覆盖安装需同签，所以这是**最坏情况**才做）。
+**泄露应急**：吊销 token → `gh auth login` 重登 → 若 keystore 泄了，重新生成 keystore、重编内核（写入签名证书改新值）并重新分发管理器 APK（版本码不动则覆盖安装需同签，所以这是**最坏情况**才做）。

@@ -1,6 +1,6 @@
 # 阶梯编译实测结果（2026-12-29，ECS 8核）
 
-> 环境：Ubuntu 22.04 ECS（阿里云），8 核，官方 **clang-r450784e (14.0.7)**，源码 `android13-5.15-lts / SUBLEVEL=227`，KernelSU=SukiSU(builtin) + SUSFS v2.4.0 + 证书烘焙。
+> 环境：Ubuntu 22.04 ECS（阿里云），8 核，官方 **clang-r450784e (14.0.7)**，源码 `android13-5.15-lts / SUBLEVEL=227`，KernelSU=SukiSU(builtin) + SUSFS v2.4.0 + 写入签名证书。
 
 ## 已完成的版本
 

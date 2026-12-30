@@ -88,7 +88,7 @@
 |---|---|---|---|
 | **P0-1** | 先冷却到 `Thermal Status ≤ 1`，再采一份**干净基线**（本轮数据被 operit+thermal 污染）| —（否则一切对比失真）| 0 |
 | **P0-2** | MGLRU 运行时试开（`0x0007`）+ 观察 `pgscan_direct`/多任务切换 | 中（内存满机）| 极低（一条命令回滚）|
-| **P0-3** | 刷 **full-LTO v2（含 BBRv3 + zram lz4kd）** 做 A/B：`tcp_available` 应见 `bbr3`；核对 `lsmod≈417`、无 `disagrees`、加冕、WiFi/BT/GPS | 中（网络+编译优化）| 中（已有备份，按铁律）|
+| **P0-3** | 刷 **full-LTO v2（含 BBRv3 + zram lz4kd）** 做 A/B：`tcp_available` 应见 `bbr3`；核对 `lsmod≈417`、无 `disagrees`、认证、WiFi/BT/GPS | 中（网络+编译优化）| 中（已有备份，按铁律）|
 | **P1-1** | 重编**关 DEBUG_INFO / SCHEDSTATS / UBSAN**（单变量三发）| 中（体积/热/即时延迟）| 中（需 ECS 17 min/版 + 刷机）|
 | **P1-2** | sugov_ext rate_limit 500 vs 2000 对照 | 小（FPSGO 主导）| 极低 |
 | **P2** | 关 KASAN/KFENCE（最后一发，风险最大）| 中（CPU 开销）| **中-高**，需先确认 vendor 模块不依赖 `__asan_*` |

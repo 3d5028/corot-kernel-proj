@@ -20,7 +20,7 @@
    - **clang**：官方 `clang-r450784e`（14.0.7），稀疏克隆 `LeafOS-experimental/android_prebuilts_clang_kernel_linux-x86_clang-r450784e` 的 `bin`+`lib64`，**4 个 Git LFS 大文件**要单独拉（见下）。
 4. KernelSU：SukiSU-Nova **builtin** 分支（`git.nya.shirkneko.top:20003/shirkneko/SukiSU`），`drivers/kernelsu` 软链。
 5. SUSFS：`gitlab.com/simonpunk/susfs4ksu`（`gki-android13-5.15`）+ `$WS/scripts/susfs_fixes/apply.sh`。
-6. 证书烘焙：把自签证书（711B / `392b8056…`）写进 `KernelSU/kernel/**/apk_sign.*`（`aligned-manager`），否则管理器不加冕。
+6. 写入签名证书：把自签证书（711B / `392b8056…`）写进 `KernelSU/kernel/**/apk_sign.*`（`aligned-manager`），否则管理器不会被认证。
 7. **stock 伪装**：`config/stock_defconfig` → `$KR/common/arch/arm64/configs/stock_defconfig`，并把 `kernel/Makefile` 的 `config_data` 规则改指它（让 `/proc/config.gz` 呈 OTA 原版形状），并 `sed -i 's/check_defconfig//' build.config.gki`。
 8. 构建命令（thin）：
    ```

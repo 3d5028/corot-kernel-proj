@@ -3,7 +3,7 @@
 ## 1. 现象与根因
 
 管理器 `com.sukisu.nova` v3.0.1（versionCode **35198**、uapi 7）首页红条「需要更新内核」。
-内核里烘焙的 KernelSU 源码在 `builtin` 分支（`4bec532d`），版本算式
+内核里写入的 KernelSU 源码在 `builtin` 分支（`4bec532d`），版本算式
 `30000 + LOCAL_COUNT(4692) - 4001` → **30201 / v3.0.0-4bec532d@builtin，uapi 6**。
 管理器拿 35198 对比内核回报的 30201 → 判内核偏旧 → 红条。内核功能本身没坏
 （su 正常、417 个 vendor ko 全部加载、dmesg CRC/Unknown symbol 报错 0、SUSFS/Zygisk 在位）。

@@ -1,7 +1,7 @@
 # corot stage3 跑通后全面体检 + 下一步计划（2026-12-29，只读）
 
 > 范围：本轮只读（`su` 直连 `u:r:ksu:s0`），未刷机、未写分区、未改配置、未删文件。
-> 结论：**kernel → ksud/模块 → Android/管理器 三层均通，王座加冕与 fd 预装已生效。**
+> 结论：**kernel → ksud/模块 → Android/管理器 三层均通，管理器认证与 fd 预装已生效。**
 > 遗留 3 个小项 + 1 个无关项（Shizuku 掉线），无阻断性故障。
 
 ## 1. 体检结果（实测）
@@ -12,7 +12,7 @@
 |---|---|---|
 | uname | `5.15.180-android13-8-g39bd6e622fc6 #1 SMP PREEMPT Thu Sep 10 09:11:28 UTC 2026`（stock 时间戳保留） | ✅ |
 | KSU | `debug info`: version 35198 / uapi 7 / features 0x2714 / lkm=false / runtime_mode=built-in / bundled=false | ✅ |
-| 王座加冕 | `dmesg.log`: `[19.43] KernelSU: Crowning manager: uid=10443`（开机 19 秒即加冕自签证书） | ✅ 同编签名生效 |
+| 管理器认证 | `dmesg.log`: `[19.43] KernelSU: Crowning manager: uid=10443`（开机 19 秒即认证自签证书） | ✅ 同编签名生效 |
 | dmesg 报错 | `grep Unknown symbol/disagree/CIT/BUG/Oops/Call Trace` = 空；`lsmod` = **418**（与 PLAN 基线完全一致）；wlan/bt/gps 驱动均加载 | ✅ |
 | KPM | extension `kpm NOT_SUPPORTED`（disabled 保持） | ✅ 按设计关闭 |
 | config | `/proc/config.gz` 6961 行 stock 形态、clang 14.0.7(r450784e)、HZ_250、CFI_CLANG_SHADOW、TRIM_UNUSED_KSYMS | ✅ 伪装口径（注意：FULL LTO 字样来自 stock_defconfig，实际构建为 thin，见 §4 注） |
@@ -52,7 +52,7 @@ Zygisk Next 1.5.2（`zygisk_running=true`，注入计数正常）。
    仅观感/识别项，不影响协议（versionCode 35198 / UAPI 7 已对齐）。
    下一包顺手对齐 `v3.0.1`（见 §5 Phase A）。
 2. **动态名单旧 UID**：`ksud manager list` 仍记 `com.sukisu.nova … 10441`，
-   实际 UID 已是 10443（重装重分配）。王座走“包名+证书”加冕，故功能从不受影响
+   实际 UID 已是 10443（重装重分配）。内核签名表走“包名+证书”认证，故功能从不受影响
    （Crowning uid=10443 已实测）；属陈旧记录，可在下次动 ksud 时
    `ksud manager add` 重注册刷新，或放着不动。
 3. **`.allowlist` 重启×2 稳定性未验**：本轮 uptime 仅 ~19 分钟（stage3 首次启动后），
@@ -77,14 +77,14 @@ Zygisk Next 1.5.2（`zygisk_running=true`，注入计数正常）。
 ### Phase A —— 管理器优化包（不动内核，可先行）
 同一证书、versionCode 仍钉 35198，只改 `aligned-manager.yml` 构建参数（见 §5），
 出包核对哈希后覆盖安装回归（首页已安装→fd→模块列表→SUSFS）。
-证书不变 ⇒ 王座/动态名单/allowlist 均不受影响，随时可回滚旧 APK。
+证书不变 ⇒ 内核签名表/动态名单/allowlist 均不受影响，随时可回滚旧 APK。
 
 ### Phase B —— 内核 5.15.194（2025-12，thin，其余参数与 stage3 完全一致）
 唯一变量：`os_patch_level=2025-12`。保留：SukiSU builtin、`use_kpm=disabled`、
 `use_zram=true`、`cve_2026_43499_patch=true`、build_time=stock 戳（Sep 10 2026）、
 证书同编注入（711/`392b8056…`）、KSU_VERSION 钉死逻辑。
 刷前备份当前 stage3 boot_a；验收同 PLAN（lsmod≈418、dmesg 无 CRC/unknown symbol、
-WiFi/BT/GPS、王座加冕 uid、重启×2 allowlist 稳定）。
+WiFi/BT/GPS、管理器认证 uid、重启×2 allowlist 稳定）。
 
 ### Phase C —— 内核 5.15.227 LTS（thin，其余同 B）
 唯一变量：`os_patch_level=lts`（=`5.15.227`，一经编出即pin数字，不再追滚动 lts）。
