@@ -56,7 +56,7 @@ gh workflow run ci-thin-verify.yml --repo 3d5028/GKI_KernelSU_SUSFS \
 
 CI 默认（2026-12-30 调整）：`android13 / 5.15 / 227 / lts`、**LTO 固定 thin**、SukiSU + SUSFS、KPM 禁用；
 BBG / 网络增强 / Re-Kernel / NoMount / CVE-2026-43499 修复链**默认全开**——除实测会
-导致 corot 启动失败的 `use_zram`（及必须禁用的 KPM、非需求的 droidspaces）外不再关功能，
+导致 corot 启动失败的 `use_zram` 外不再关功能（KPM 无致启动失败证据，见下；droidspaces 非需求）。
 关它们省不了多少算力，开着反而能在 CI 阶段暴露回归。
 > CI 与 ECS 的步骤对齐矩阵、thin 互复现口径见 `docs/upstream-sync.md` 第 6 节。
 已实测：2026-12-29 run 52519854750 在 hosted runner 上进入「编译内核」步骤。
@@ -79,5 +79,8 @@ ssh root@<ecs> 'nohup bash /root/build-scripts/ladder_build.sh > /root/build/lad
 
 - 刷机前必须备份**当前** `boot_a/boot_b`；不要用 OTA 原版当回滚。
 - 不动 `/sdcard` 大文件（见工作区 AGENTS.md 存储红线）。
-- KPM 一律 `# CONFIG_KPM is not set`，特批才试。
+- KPM 默认 `# CONFIG_KPM is not set`（builtin 分支 Kconfig 默认值）。
+  早先写的「开 KPM 会 bootloop」是我未经实测的错误说法，已纠正：KPM=y 不新增启动期代码路径，
+  只是本机无 KernelPatch 时仍不可用（ioctl `EOPNOTSUPP`），取证见 docs/upstream-sync.md §6.6。
+  成品线保守起见仍关，CI 冒烟则默认开启以验证构建/启动。
 - 只做 thin LTO；full LTO 单独一发、可放弃。

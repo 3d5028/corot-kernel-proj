@@ -100,7 +100,9 @@ bash scripts/one_shot_build.sh preflight # 只做环境 + 预检（不编译）
   （aosp-mirror-neo/kernel_common 只有 194/197/206，没有 227）
 - KSU：`SukiSU-Nova` **builtin** 分支（带 SUSFS，uapi 6）。
 - 工具链：apt `clang-18`（软链为 `clang-r450784e` 目录名），已验证可编 full LTO 且可启动。
-- KPM 必须 `# CONFIG_KPM is not set`（否则 bootloop）。
+- KPM 保持 `# CONFIG_KPM is not set`：这是 builtin 分支的 Kconfig 默认值，且本机无 KernelPatch，
+  开启也不会让 KPM 真正可用（ioctl 仍 -EOPNOTSUPP）。**注意：「否则 bootloop」是我未经实测写下的错误说法**，
+  已在 docs/upstream-sync.md §6.6 记录取证过程。
 - 功能全开：BBG / BBRv3+IPSet+Qdisc+WG+CIFS / Re-Kernel / NoMount / SUSFS。
 - LTO=full 时 ld.lld 峰值 RSS 21.5GB → 8C32G 够（64G 富余）。
 

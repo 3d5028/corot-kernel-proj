@@ -31,7 +31,7 @@ nohup setsid bash /root/build-scripts/ladder_build.sh > /root/build/ladder/run.o
 | DNS/网络 | `curl -sI https://codeload.github.com` / `git ls-remote` | 200/正常（**注意 raw.githubusercontent 曾 reset**） |
 | KernelSU | `git -C /root/build/android13-5.15-227/KernelSU branch --show-current` | `builtin` |
 | 写入签名证书 | `grep -rn aligned-manager /root/build/android13-5.15-227/KernelSU/kernel/` | 有 1 处（711/392b…） |
-| KPM | `grep KPM .../out/android13-5.15/common/.config` | `# CONFIG_KPM is not set` |
+| KPM | `grep KPM .../out/android13-5.15/common/.config` | 默认 `KPM=0` → `# CONFIG_KPM is not set`；`KPM=1` 时为 `CONFIG_KPM=y`（无 KernelPatch 仍不可用，不影响启动） |
 | 磁盘 | `df -h /` | ≥ 80G 空闲 |
 | 内存 | `free -h` | ≥ 16G（-j8 建议 32G） |
 

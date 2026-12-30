@@ -2,7 +2,8 @@
 
 > 目标：corot / Redmi K60 Ultra（23078RKD5C，Android 16，slot `_a`）
 > 5.15.227 GKI，**LTO=full**，功能全开（BBG + BBRv3/IPSet/Qdisc/WireGuard/CIFS +
-> Re-Kernel + NoMount + KSU/SUSFS + zram），**KPM 关闭**（会 bootloop）。
+> Re-Kernel + NoMount + KSU/SUSFS + zram），**KPM 关闭**（沿用 builtin 分支 Kconfig 默认 n；
+> 并非实测致启动失败，而是本机无 KernelPatch、开了也用不上 —— 见 docs/upstream-sync.md §6.6）。
 > 与 CI 的区别：CI 跑不了 full LTO（runner 内存/时长不够），所以 full 只能在 ECS 上编。
 
 ## 1. 这次踩到并解决的 6 个硬点（ECS 与 CI 环境不同）

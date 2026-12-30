@@ -7,7 +7,10 @@ name: corot thin-LTO verify
 # 功能全开。关掉它们省不了多少算力，开着反而能在 CI 阶段暴露回归问题。
 #   use_zram=false  -> 覆盖 lib/lz4 改变 9 个 KMI 符号 CRC，built-in mifs disagrees -> bootloop ×2
 #                     （docs/KMI-CRC-LZ4-BOOTLOOP-2026-12-30.md，只锁死默认值，仍允许手动勾选做对照）
-#   use_kpm=disabled-> CONFIG_KPM=y 在该设备上 bootloop，构建脚本必须显式 not set
+#   use_kpm 默认 enabled：先前注释里的「KPM=y 会 bootloop」是未经实测的错误说法，已纠正
+#                     （corot-kernel-proj/docs/upstream-sync.md §6.6）。KPM=y 不新增启动期代码路径，
+#                     只多 4 个 EXPORT_SYMBOL；本机无 KernelPatch 时 ioctl 仍 EOPNOTSUPP，
+#                     开着它正好在 CI 阶段验证「不改 KMI、能编译、能启动」
 #   droidspaces=off -> 5.15 无对应 SYSVIPC kABI 槽位补丁，属实验分支特性，非 corot 需求
 # 其余（SUSFS / BBG / Re-Kernel / NoMount / 网络增强 / CVE 修复链）默认开启，
 # 与 ECS `scripts/one_shot_build.sh` 的「功能全开」保持一致，以便两端互相对账复现 thin。
@@ -36,6 +39,14 @@ on:
           - "2025-09"
           - "2025-07"
         default: "lts"
+      use_kpm:
+        description: "KPM（builtin Kconfig 默认 n；无 KernelPatch 时 ioctl 仍 EOPNOTSUPP，开启只为检验构建与启动，非致砖项）"
+        required: false
+        type: choice
+        options:
+          - "disabled (关闭)"
+          - "enabled (开启)"
+        default: "enabled (开启)"
       use_bbg:
         description: "叠加 BBG 防格机"
         required: false
@@ -97,7 +108,7 @@ jobs:
       lto_mode: "thin"
       use_zram: ${{ inputs.use_zram }}
       use_bbg: ${{ inputs.use_bbg }}
-      use_kpm: "disabled (关闭)"
+      use_kpm: ${{ inputs.use_kpm }}
       use_rekernel: ${{ inputs.use_rekernel }}
       use_nomount: ${{ inputs.use_nomount }}
       use_networking: ${{ inputs.use_networking }}

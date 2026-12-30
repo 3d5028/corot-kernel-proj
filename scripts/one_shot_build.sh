@@ -20,6 +20,7 @@ K=$KR/common
 WS=$WORK/GKI_KernelSU_SUSFS
 LTO=${LTO:-thin}
 CVE=${CVE:-1}   # 1=打 CVE-2026-43499/53163 修复链（与 CI 默认一致），0=跳过
+KPM=${KPM:-0}    # 1=CONFIG_KPM=y（无 KernelPatch 时仍不可用，仅验证构建/启动）
 KSU_SHA=${KSU_SHA:-4bec532dd447e2852aa8932afa768255350c103a}   # 与 CI「对齐 corot KernelSU 固定提交」同值；置空则不钉
 LOGS=$WORK/logs
 OUT=${OUT:-$WORK/out}
@@ -271,8 +272,11 @@ fix_build_cfg() {
     log "stock_defconfig 伪装 OK"
   fi
   cfg_set CONFIG_KSU y
+  # KPM：builtin 分支 Kconfig default n、main 分支 default y；「开 KPM 会 bootloop」是
+  # 早先未经实测的推断（已在 docs/upstream-sync.md §6.6 纠正）。KPM=y 只多 4 个 EXPORT_SYMBOL，
+  # 无 boot 期副作用；本机无 KernelPatch 时 ioctl 仍 EOPNOTSUPP。KPM=1 开启，默认 0（成品保守）。
   sed -i '/^CONFIG_KPM=/d; /^# CONFIG_KPM is not set/d' "$def"
-  echo '# CONFIG_KPM is not set' >> "$def"
+  if [ "$KPM" = "1" ]; then echo 'CONFIG_KPM=y' >> "$def"; else echo '# CONFIG_KPM is not set' >> "$def"; fi
   log "build.config / defconfig 基础修正 OK"
 }
 
@@ -419,6 +423,9 @@ preflight() {
   [ -f "$KR/build/build.sh" ] || { log "FAIL 缺少 build/build.sh"; ok=1; }
   command -v clang >/dev/null || { log "FAIL clang 缺失"; ok=1; }
   for c in CONFIG_KSU CONFIG_BBG CONFIG_TCP_CONG_BBR3 CONFIG_REKERNEL CONFIG_NOMOUNT; do
+  if [ "$KPM" = "1" ]; then
+    grep -q '^CONFIG_KPM=y' "$K/arch/arm64/configs/gki_defconfig" || { log "FAIL KPM=1 但 CONFIG_KPM 未启用"; ok=1; }
+  fi
     grep -q "^${c}=" "$K/arch/arm64/configs/gki_defconfig" || { log "FAIL $c 未启用"; ok=1; }
   done
   [ -e "$K/security/baseband-guard" ] || { log "FAIL BBG 未进树"; ok=1; }

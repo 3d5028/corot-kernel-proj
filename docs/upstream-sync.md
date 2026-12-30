@@ -119,7 +119,7 @@ SukiSU-Nova → BakaSU (Ephemera42): main 177b014 12-27（更新最快），SUSF
 | `-dirty` 去除 | 「配置内核名称」`sed -dirty` | 本次新增 | ✅ 已补 |
 | CVE-2026-43499/53163 | 输入 `cve_2026_43499_patch`（现默认开启） | 新增 `CVE=1`（默认开，同脚本同补丁） | ✅ 已补 |
 | ZRAM lz4 增强 | 默认 **false**，仅允许手动对照 | 已撤回，无该步骤 | ✅ 两端都不打（致砖项） |
-| KPM | `disabled (关闭)` 显式 not set | 同 | ✅ 两端一致（必须） |
+| KPM | `disabled (关闭)` 显式 not set | 同 | ⚠️ 两端一致但**非硬约束**（无 bootloop 证据，见 §6.6） |
 | 工具链 | AOSP prebuilts clang（`build.sh` 默认） | apt clang-18（软链伪装 `clang-r450784e`） | ⚠️ **有意不同**：hosted runner 拉官方 clang 不稳定；已实测 apt clang-18 thin/full 均可编译可启动 |
 
 ### 6.2 冒烟测试开关策略
@@ -127,7 +127,7 @@ SukiSU-Nova → BakaSU (Ephemera42): main 177b014 12-27（更新最快），SUSF
 `ci-thin-verify.yml` 现按「除会致设备启动失败的项以外全开」：
 `use_bbg / use_networking / use_rekernel / use_nomount / cve_2026_43499_patch / enable_susfs = true`，
 `use_zram = false`（9 个 KMI 符号 CRC 变化 → bootloop ×2，见 `KMI-CRC-LZ4-BOOTLOOP-2026-12-30.md`），
-`use_kpm = disabled`（该设备 bootloop），`droidspaces = off`（非 corot 需求），
+`use_kpm = disabled`（沿用 builtin 默认；无致启动失败证据，见 §6.6），`droidspaces = off`（非 corot 需求），
 `lto_mode` 从输入项改为**固定 `thin`**（full 请走 ECS）。
 
 复现对账方法：CI 产物 `SHA256SUMS.txt` 与 ECS `$OUT/result/SHA256SUMS.txt` 不要求相同
@@ -192,3 +192,43 @@ cd ~/repos/SukiSU-Nova && git fetch upstream main && git merge upstream/main
 
 > 结论：跟进上游 `builtin`/`main` 变化时，**不要相信 setup.sh 的静默回落**；
 > 先 `git ls-remote` 私有站（若可达）或直接对比 GitHub 分支树，再决定补丁是否重做。
+
+### 6.6 KPM「会 bootloop」说法的纠正（2026-12-30 复查）
+
+我之前在 README、ECS 文档、两份 `ci-thin-verify.yml` 注释里写过
+「KPM 必须 not set，否则 bootloop」。**那句话没有实测依据，是我的推断被写成了事实**，现已全部改正。
+
+复查取证（本次实测）：
+
+| 证据 | 实测结果 |
+|---|---|
+| 历史上有没有 KPM=y 的构建 | 无。三次 ECS 编译的 defconfig 全是 `# CONFIG_KPM is not set`，`~/corot-out/*/Image` 里 `strings` 只见 `IO disabled: rebuild SukiSU with CONFIG_KPM=y` |
+| KPM=y 到底改什么 | 只影响 `extension/kpm.c` 的两个 `#ifdef`：`_get` 改为真的去探测桥接，`_io` 改为走 `do_kpm()`。另有 4 个 `EXPORT_SYMBOL`（`sukisu_compact_find_symbol` / `sukisu_super_find_struct` / `sukisu_super_access` / `sukisu_super_container_of`） |
+| 有没有 boot 期副作用 | 无。`extension/kpm/` 全目录 grep 无 `initcall` / `module_init` / `hook_fops` / `text_poke` / `stop_machine` / `panic` / `BUG()`；`ksu_main.c` 只在 `#ifdef KSU_CAN_USE_KPM`（≥4.4 恒真）下 include，不按 `CONFIG_KPM` 开关 |
+| 上游 Kconfig 怎么写的 | `builtin`：`default n`；`main`：`default y`；`builtin-new`：`default n`。三处 help 都是「may affect system stability」，**没有一处提到 bootloop** |
+| 设备侧有无 KPM 崩溃记录 | `/sys/fs/pstore/` 只有本次开机的 `console-ramoops-0`（14:25，刷 v3 成功后），grep `kpm` 无命中；两份归档 dmesg 只有上面那条 `IO disabled` 警告 |
+| 真开了能用吗 | **不能**。KPM 走 KernelPatch 桥接（`extension/kpm/bridge.h`：ABI 镜像自 `KernelPatch patch/sukisu/supercall.h`，靠 `__arm64_sys_truncate` 传 magic）。设备上 `/proc/kp_version`、`/proc/kp_flags`、`/dev/kp_supp` 全部 absent → 无 KP；探测失败返回 `-EOPNOTSUPP`（与现在实测 `ksud kpm list` → `os error 95` 一致） |
+
+所以正确结论是：
+
+1. **`CONFIG_KPM=y` 不会变砖，也没有证据会 bootloop**；它不新增任何启动期代码路径，只多导出 4 个符号。
+2. 但**在本机它没有用处**：没有 KernelPatch，KPM 模块加载不了，ioctl 仍 `EOPNOTSUPP`。想真用 KPM 得先刷 KernelPatch（那是另一套 root 方案，和 KernelSU builtin 共存要重新验证）。
+3. 保留 `disabled` 的唯一理由是「与 builtin 分支默认一致 + 少 4 个导出符号」，不是安全红线。
+4. 真正有实测致砖证据的只有两条：`use_zram`（改 `lib/lz4` → 9 个 KMI CRC → bootloop ×2，见 `KMI-CRC-LZ4-BOOTLOOP-2026-12-30.md`）与 `use_kpm` 无关；另有一类是**不能关**（UBSAN 被 240 个 vendor ko 依赖、KASAN 被 8 个依赖）。
+
+> 冒烟测试策略据此调整：CI 里 KPM 不再是禁项。下面 §6.7 是给「想验证 KPM=y 能否正常构建并启动」的最小成本路径。
+
+### 6.7 若要实测 KPM=y（建议顺序）
+
+```bash
+# 1) 免费：CI 冒烟先证明能编出来（KPM=y 不改 KMI，不会重演 lz4 事故）
+gh workflow run ci-thin-verify.yml --repo 3d5028/GKI_KernelSU_SUSFS -f sub_level=227 -f os_patch_level=lts
+#    （已在 ci-thin-verify.yml 暴露 use_kpm 输入项；选 "enabled (开启)"）
+
+# 2) 本地已有 boot 备份，回滚路径已验证过：
+su -c 'dd if=/dev/block/by-name/boot_a of=/sdcard/Download/boot_a-backup-$(date +%s).img bs=4M'
+
+# 3) 刷 KPM=y 的 thin Image 试机（只看能否开机 + dmesg 有无新报错；不指望 kpm 可用）
+#    预期：能正常开机；ksud kpm list 仍 os error 95（因为没 KP）
+```
+注意：thin 产物只用于验证「KPM=y 不破坏构建与启动」，成品仍需 ECS full LTO。
