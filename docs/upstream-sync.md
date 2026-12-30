@@ -61,3 +61,32 @@ CI 超时上限：`build.yml` 里 `timeout-minutes: 210`。github hosted 单 job
 
 run `52519854750` **success**，约 20.8 分钟，产物 `SukiSU_kernel-android13-5.15-227-AnyKernel3`（22MB）。
 所以“上游更新后先跑一次 CI 验证”这条路是经过实测的，不是纸面推演。
+
+## 谱系与特性核查（2026-12-30 实测，git ls-remote + 逐树 grep）
+
+```
+tiann/KernelSU (v3.3.2, 12-12) → SukiSU-Ultra → SukiSU-Nova (ShirkNeko)
+  ├─ builtin     4bec532 11-16  ← 我们在用（+手工 uapi7/uid_policy 补丁钉 35198）
+  ├─ builtin-new 5a3ec41 11-16  ← builtin 补特性分支
+  ├─ main        4d2be92 12-19  ← 重构布局，特性最全，无 SUSFS，原生 uapi7
+  └─ dev         1439545 11-17  ← main 布局，无 SUSFS
+SukiSU-Nova → BakaSU (Ephemera42): main 177b014 12-27（更新最快），SUSFS 已内联，
+  原生 uapi7，有 module_blacklist/uts_spoof/uid_policy，但无 KSU 原生 avc_spoof(10003)。
+打包链：tiann GKI → WildKernels → zzh20188 → 3d5028(dev)；fork vs 上游 behind_by=0（12-30 验证）。
+5.15 stable 最新即 227，无更新。
+
+| 特性 | builtin | builtin-new | main | BakaSU |
+|---|---|---|---|---|
+| SUSFS Kconfig | 28 | 38 | 0(需patch,5文件冲突) | 33 |
+| avc_spoof 10003 | ✗ | ✓ | ✓ | ✗ |
+| module_blacklist/uts_spoof | ✗ | ✓ | ✓ | ✓ |
+| uid_policy | 手工补丁 | ✗ | ✓ | ✓ |
+| 原生 uapi | 6 | 6 | 7 | 7 |
+
+注意：`kernel_patches/ksu-uapi7-uid-policy.patch` 是按 builtin 形态写的（ksu_main.c 等），
+在 builtin-new 上 dry-run 有 4 处冲突（文件改名 ksu.c、上下文漂移），换基座需先重写补丁。
+
+### 何时重编跟进
+- Nova 的 builtin/builtin-new 若停更（11-16 后未动），追 main/BakaSU 才有意义；
+- 若 manager 升到 uapi>7 或 feature id 变动，内核必须跟进重编；
+- tiann 上游 v3.3.x 的 supercall 变更会经 main 分支传导，关注 SukiSU-Nova main 提交。
