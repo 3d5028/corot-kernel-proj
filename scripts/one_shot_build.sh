@@ -160,7 +160,7 @@ fetch_ksu() {
           || die "KernelSU 无法钉到 $KSU_SHA"
       fi
       [ "$(git rev-parse HEAD)" = "$KSU_SHA" ] || die "KernelSU HEAD 与固定提交不符"
-      test -f ksu_main.c || die "KernelSU 树布局不对（缺 ksu_main.c）"
+      test -f kernel/ksu_main.c || die "KernelSU 树布局不对（缺 kernel/ksu_main.c）"
     )
     log "  KernelSU 钉住 $(git -C "$KR/KernelSU" rev-parse --short HEAD)"
   fi
