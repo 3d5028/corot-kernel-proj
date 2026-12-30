@@ -674,12 +674,12 @@ jobs:
           grep -n '^KSU_VERSION' "$PIN_FILE"
           echo "PINNED_KSU_VERSION=$PINNED_VERSION" >> "$GITHUB_ENV"
 
-      # Co-build alignment: bake this fork's manager signing cert into the
-      # kernel throne table so the self-signed manager is crowned by the
-      # kernel (manager_appid valid -> fd pre-install + seccomp allow).
+      # Co-build alignment: embed this fork's manager signing cert into the
+      # kernel manager-signature table so the self-signed manager passes
+      # kernel authentication (manager_appid valid -> fd pre-install + seccomp allow).
       # Cert fingerprint is derived from the fork secret keystore at build
       # time; the keystore itself never enters the kernel tree.
-      - name: Bake aligned manager signature into kernel
+      - name: Embed aligned manager signing cert into kernel
         if: inputs.ksu_variant == 'SukiSU' && inputs.ksu_mode != '禁用KSU'
         working-directory: ${{ env.KERNEL_ROOT }}/KernelSU
         env:
@@ -745,7 +745,7 @@ jobs:
           sep = "\n" if mode == "table" else ""
           new_txt = txt[:insert_at] + sep + payload + txt[insert_at:]
           sign_file.write_text(new_txt)
-          print("baked into", sign_file)
+          print("embedded into", sign_file)
           PYEOF
           grep -n 'aligned-manager (co-built)' "$SIGN_FILE"
 

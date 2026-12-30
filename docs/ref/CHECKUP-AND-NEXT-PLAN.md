@@ -193,6 +193,7 @@ timeout 拉到 210 分钟 + ccache 放大就是为它留的余量；先保证编
 
 - resolve-version / get-ksu-manager 已 completed（`lts` 正确解析为 227）；
 - 「钉死 SukiSU-Nova 内核版本号与管理器对齐」「Bake aligned manager signature into kernel」
+  （该步骤后已更名为 "Embed aligned manager signing cert into kernel"，此处为当时历史名）
   「配置 SukiSU 管理器信息」三步均 `completed success`（证书注入与版本钉死逻辑未被本轮改动破坏）；
 - SUSFS/ZRAM 配置步全 success，BBG/网络增强/Re-Kernel 按参数 skipped（本轮不叠加）；
 - 「编译内核」in_progress 中：full LTO 链接为长尾环节，60 分钟旧 timeout 已放宽到 210 分钟兜底。

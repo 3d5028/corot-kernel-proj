@@ -12,7 +12,7 @@
 - 设备：corot，HyperOS（Android 13 基座），slot `_a`，现跑内核 `5.15.227-Ecstasy-v1.2`（本项目 full-LTO v3，KSU 35198 / uapi 7）
 - 源码基线：AOSP `kernel/common` 分支 `android13-5.15-lts`，固定 `SUBLEVEL=227`（`8b79ce9d`，2026-12-21）
 - 编译器：**apt clang-18（回退 clang-14）**，已实测 thin/full LTO 均可编译且可启动；不再 clone 官方 clang（ECS 到 googlesource 不通 + LFS 巨慢，见 docs/ECS-PITFALLS-2026-12-30.md）
-- 根方案：SukiSU-Nova `builtin` 分支（4bec532，2026-11-16）+ SUSFS，自签证书（711B / `392b8056…`）烘入 KernelSU；uapi 7 / 版本 35198 由 `kernel_patches/ksu-uapi7-uid-policy.patch` 手工对齐
+- 根方案：SukiSU-Nova `builtin` 分支（4bec532，2026-11-16）+ SUSFS，自签证书（711B / `392b8056…`）内置进 KernelSU 管理器签名表（内核据此认证管理器）；uapi 7 / 版本 35198 由 `kernel_patches/ksu-uapi7-uid-policy.patch` 手工对齐
 - ⚠️ 已知功能缺口：`builtin` 无 avc_spoof(10003)/module_blacklist/uts_spoof（上游 `builtin-new`/`main` 才有）；候选升级路线见 docs/upstream-sync.md
 - ⚠️ `zram/`（lz4 增强）已废弃：曾导致 9 个 KMI 符号 CRC 变化 → bootloop 两次，`one_shot_build.sh` 已撤，CI `use_zram` 已默认 false（见 docs/KMI-CRC-LZ4-BOOTLOOP-2026-12-30.md）
 - 可选功能：BBG、Re-Kernel、NoMount、网络增强（BBRv3 + IPSet + Qdisc + WireGuard + CIFS）→ thin LTO
@@ -37,7 +37,11 @@
 
 下游 fork（构建剧本所在）：`3d5028/GKI_KernelSU_SUSFS`，分支 `dev`，含 `build.yml`、`config/stock_defconfig`、`zram/`。
 
-## 快速开始：云端 CI（thin LTO 验证）
+## 快速开始：云端 CI（thin LTO 冒烟测试）
+
+> **CI 定位**：GitHub 政策通常不允许用免费托管算力做完整内核量产编译，因此本 CI 只跑
+> **LTO=thin 冒烟测试**——验证基线可编译、脚本与上游合并后不破坏构建、产物能正常驱动设备。
+> **full LTO 成品一律在 ECS 云服务器编译**（`ld.lld` 峰值 RSS ~21.5 GB，hosted runner 内存/时长都不够）。
 
 > 注：CI 在 fork 仓库里（它已有 KEYSTORE 等 secrets）：
 > https://github.com/3d5028/GKI_KernelSU_SUSFS → Actions → **corot thin-LTO verify**
