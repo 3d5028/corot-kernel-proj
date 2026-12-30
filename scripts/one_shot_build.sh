@@ -21,6 +21,8 @@ WS=$WORK/GKI_KernelSU_SUSFS
 LTO=${LTO:-thin}
 CVE=${CVE:-1}   # 1=打 CVE-2026-43499/53163 修复链（与 CI 默认一致），0=跳过
 KPM=${KPM:-0}    # 1=CONFIG_KPM=y（无 KernelPatch 时仍不可用，仅验证构建/启动）
+KMI_GATE=${KMI_GATE:-1}   # 1=构建完用双 KMI 契约校验 Module.symvers，漂移即判定禁止刷入
+                          #   （lib/lz4 两次 bootloop 的自动化拦截；置 0 跳过，不建议）
 KSU_SHA=${KSU_SHA:-4bec532dd447e2852aa8932afa768255350c103a}   # 与 CI「对齐 corot KernelSU 固定提交」同值；置空则不钉
 # 内核版本串基线：AOSP kernel/common android13-5.15-lts 的固定 commit。
 # CI 在 version 输入留空时由 kleaf 自动产出 `5.15.227-android13-<gen>-g<sha12>`；
@@ -206,6 +208,13 @@ fetch_ksu() {
       "https://gitlab.com/simonpunk/susfs4ksu.git"
   fi
   [ -f "$WS/scripts/susfs_fixes/apply.sh" ] || die "缺少 $WS/scripts/susfs_fixes/apply.sh"
+  # KMI 契约与门禁脚本随 $WS（3d5028/GKI_KernelSU_SUSFS）分发，缺失要立刻报错而不是白跑一次编译
+  if [ "$KMI_GATE" = "1" ]; then
+    for g in "$WS/scripts/ko_crc_gate.py" "$WS/kmi_contract/official_gki.txt" \
+               "$WS/kmi_contract/vendor_ko.txt"; do
+      [ -s "$g" ] || die "缺少 KMI 门禁文件 $g（$WS 未同步到含 kmi_contract 的提交）"
+    done
+  fi
   ( cd "$KR" && ANDROID_VERSION=android13 KERNEL_VERSION=5.15 KSU_VARIANT=SukiSU \
       OS_PATCH_LEVEL=lts SUB_LEVEL=227 KERNEL_ROOT=$KR SUSFS4KSU=$WS/susfs4ksu \
       KERNEL_PATCHES=$WS/kernel_patches ZZH_PATCHES=$WS LEGACY_SUKISU_CONFIG= \
@@ -544,6 +553,28 @@ run_build() {
     grep -E '^CONFIG_(LTO_CLANG_FULL|LTO_CLANG_THIN|KSU|KSU_SUSFS|BBG|REKERNEL|NOMOUNT|TCP_CONG_BBR3|DEFAULT_TCP_CONG|KPM|LOCALVERSION)' \
       "$KR/out/android13-5.15/common/.config" | grep -v '^CONFIG_LOCALVERSION_AUTO' > "$res/config-key.txt"
   ( cd "$res" && sha256sum Image Image.gz Image.lz4 2>/dev/null > SHA256SUMS.txt || true )
+  # ---- KMI CRC 门禁：产物必须与设备/官方双契约零漂移，否则视为不可刷 ----
+  # 这是 lib/lz4 那两次 bootloop 的自动化拦截：当时 9 个 LZ4 符号 CRC 变化，靠人工
+  # 比对才发现；现在构建结束就地自动比对（回归验证见 docs/upstream-sync.md §6.11）。
+  if [ "$KMI_GATE" = "1" ]; then
+    local gdir=$WS/kmi_contract glog=$LOGS/kmi-gate.log
+    [ -f "$gdir/official_gki.txt" ] && [ -f "$gdir/vendor_ko.txt" ] \
+      || die "缺少 KMI 契约 $gdir/*.txt（随 $WS 仓库 kmi_contract/ 分发，勿删）"
+    local syms=""
+    for cand in "$dist/Module.symvers" "$KR/out/android13-5.15/common/Module.symvers"; do
+      [ -s "$cand" ] && { syms=$cand; break; }
+    done
+    [ -n "$syms" ] || die "编译完成但找不到 Module.symvers，无法做 KMI 门禁"
+    if python3 "$WS/scripts/ko_crc_gate.py" check \
+         "$gdir/vendor_ko.txt" "$gdir/official_gki.txt" "$syms" >"$glog" 2>&1; then
+      log "KMI 门禁 PASS（$syms，详见 $glog）"
+      cp "$syms" "$res/Module.symvers"
+    else
+      log "KMI 门禁 FAIL —— 此产物禁止刷入（模块会 disagrees about version → bootloop）"
+      sed 's/^/    /' "$glog" | tail -25
+      return 1
+    fi
+  fi
   log "BUILD OK（LTO=$LTO）产物: $res"
   ls -l "$res"
 }

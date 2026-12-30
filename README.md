@@ -28,6 +28,7 @@
 | `scripts/probe_env.sh` | 在 ECS 实网探测可达源，写 `env.cache` 供 one_shot 优先使用 |
 | `scripts/ladder_build.sh` | 本地阶梯编译 V0→V4（全部 thin） |
 | `scripts/verify_artifacts.sh` | 产物校验（sha256、关键 config、版本串） |
+| `scripts/ko_crc_gate.py` + `kmi_contract/` | **刷机前 KMI CRC 门禁**：拿本次 `Module.symvers` 比对 vendor ko `__versions` 与 AOSP 官方 KMI 双契约，漂移即判不可刷（已用 lz4 事故回归验证） |
 | `docs/BUILD-RUNBOOK.md` | 编译手册（含踩坑与耗时） |
 | `docs/DEPLOY-CHECKLIST.md` | 新 ECS 检查清单 |
 | `docs/upstream-sync.md` | 上游同步与“何时该重编”的判断规则 |

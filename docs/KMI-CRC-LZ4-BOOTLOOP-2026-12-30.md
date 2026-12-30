@@ -56,6 +56,11 @@ LZ4_setStreamDecode
 
 → `mifs` 报 `disagrees about version` → init 死 → panic。
 
+> 后续处置（2026-12-30 深夜）：本节的人工比对已自动化为 `scripts/ko_crc_gate.py` +
+> `kmi_contract/` 双契约门禁，接入 `one_shot_build.sh`（`KMI_GATE=1` 默认开）与
+> `build.yml`「KMI CRC 门禁」步骤；对本文涉及的 `full` 构建实测报 FAIL/9 项、
+> 对撤回后的 `v3` 报 PASS（详见 docs/upstream-sync.md §6.11）。
+
 ## 3. 为什么上次校验没拦住（教训）
 
 - `abi_symbollist.report` 全量是 `UNKNOWN`，**它不带 CRC**；只看它“无 ADDED/REMOVED”得出

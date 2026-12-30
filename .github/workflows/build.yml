@@ -1958,6 +1958,42 @@ jobs:
             } >> "$LOG_FILE"
             exit "$BUILD_STATUS"
 
+      - name: KMI CRC 门禁
+        shell: bash
+        run: |
+          set -uo pipefail
+          # 刷机前防砖闸门：把本次 Module.symvers 与两份 KMI 契约逐一比对。
+          #   vendor_ko.txt   = 本机 /vendor/lib/modules 240 个原厂 ko 的 __versions 期望 CRC
+          #   official_gki.txt= AOSP abi_gki_aarch64.xml 的官方 GKI KMI 基线（覆盖 built-in 使用者）
+          # lib/lz4 那两次 bootloop 就是 9 个 LZ4 符号 CRC 漂移（docs 已记录），当时靠人工比对
+          # 才发现；此步骤把它自动化。回归验证：对 full(lz4增强) 报 FAIL/9 项、对 v3(撤回) 报 PASS。
+          cd "$KERNEL_ROOT"
+          SYMS=""
+          for cand in \
+            "out/${{ inputs.android_version }}-${{ inputs.kernel_version }}/dist/Module.symvers" \
+            "out/${{ inputs.android_version }}-${{ inputs.kernel_version }}/common/Module.symvers" \
+            "bazel-bin/common/kernel_aarch64/Module.symvers" \
+            "out/${{ inputs.android_version }}-${{ inputs.kernel_version }}/lto-${{ inputs.lto_mode }}/dist/Module.symvers"; do
+            if [ -s "$cand" ]; then SYMS="$cand"; break; fi
+          done
+          if [ -z "$SYMS" ]; then
+            SYMS=$(find out bazel-bin -name Module.symvers -size +100k 2>/dev/null | head -1)
+          fi
+          if [ -z "$SYMS" ]; then
+            echo "::warning::找不到 Module.symvers，KMI 门禁未执行（请核对产物路径，勿当作已通过）"
+            find out bazel-bin -maxdepth 4 -name 'Module.symvers' 2>/dev/null | head -5
+            exit 0
+          fi
+          echo "使用 $SYMS ($(wc -l < "$SYMS") 行)"
+          if python3 "$GITHUB_WORKSPACE/scripts/ko_crc_gate.py" check \
+               "$GITHUB_WORKSPACE/kmi_contract/vendor_ko.txt" \
+               "$GITHUB_WORKSPACE/kmi_contract/official_gki.txt" "$SYMS"; then
+            echo "KMI 门禁 PASS：可安全刷入（CRC 层面无回归）"
+          else
+            echo "::error::KMI 门禁 FAIL：存在符号 CRC 漂移，刷入会导致模块加载失败/bootloop。请对照上方列表回退相关改动。"
+            exit 1
+          fi
+
       - name: 整理编译失败日志
         if: ${{ always() && steps.compile_kernel.outcome == 'failure' }}
         env:

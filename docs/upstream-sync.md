@@ -405,3 +405,53 @@ CI 侧**无需改动**：`ci-thin-verify.yml` 已是 `version: ""`，由 kleaf �
    setup.sh 无论克隆成功或静默回落都会被纠正（run 52748135500/52752616858 均通过该断言）。
 7. 本轮 KPM=y 刷机验证同时交付了新事实：**CI thin 产物首次在本机开机成功**
    （此前所有可启动成品都出自 ECS；CI 产物此前从未上过机）。
+
+### 6.11 刷机前 KMI CRC 门禁（2026-12-30 深夜建成，已回归验证）
+
+动机：`CONFIG_MODVERSIONS=y` 下内核每个导出符号带 CRC，原厂模块加载时逐符号核对；
+任一被引用的符号 CRC 漂移 → `disagrees about version of symbol X` → init 依赖的模块
+起不来 → `Kernel panic - Attempted to kill init` → bootloop。lib/lz4 那两次就是
+9 个 LZ4 符号漂移，当时靠人工拿 `Module.symvers` 对 AOSP ABIXML 才发现。
+门禁把这件事变成刷机前的自动硬闸门。
+
+**两个契约源，缺一不可（均实测）**
+
+| 源 | 取得方式 | 符号数 | 覆盖 | 盲区 |
+|---|---|---|---|---|
+| vendor | 本机 `/vendor/lib/modules` 240 个原厂 `.ko` 的 ELF `__versions` 段（`struct modversion_info{u64 crc; char name[56]}`，RECL=64） | 3063 | 原厂 **ko** 真实期望的 CRC | 引用者是 built-in 时不在此列（LZ4 在此 0 命中） |
+| official | AOSP `kernel/common` 的 `android/abi_gki_aarch64.xml`（ABIXML 14.7 MB）中每个 `<elf-symbol crc=.../>` | 8714 | **官方 GKI KMI 基线**，覆盖 built-in 使用者 | 与本机 vendor 定制符号无交集 |
+
+两源互校：交集 1718 符号，期望 CRC 完全矛盾 **0** 个（一致率 100%）→ 两个独立来源互证。
+
+**回归验证（拿已知两次真实结果当用例）**
+
+| 用例 | 门禁输出 | 退出码 | 事实 |
+|---|---|---|---|
+| `~/corot-out/full/Module.symvers`（带 lz4 增强） | `[official] CRC不一致=9`，逐条列 `LZ4_compress_HC 期望=ddf86133 本次=927798f2` 等，与事故文档逐一吻合 | **1 / FAIL** | 刷了会 bootloop ✅ |
+| `~/corot-out/v3/Module.symvers`（撤回后） | 两源 CRC 不一致 **0**，`module_layout: OK` | **0 / PASS** | 正常启动 ✅ |
+
+**落地位置**
+
+| 处 | 做法 |
+|---|---|
+| `GKI_KernelSU_SUSFS:scripts/ko_crc_gate.py` | `collect-vendor` / `collect-official` / `check` 三子命令，仅标准库 + `readelf` |
+| `GKI_KernelSU_SUSFS:kmi_contract/{vendor_ko,official_gki}.txt` | 契约随仓分发（379 KB），重采集才变 |
+| `corot-kernel-proj` 同名副本 | `build.yml` / `scripts/` / `kmi_contract/` 与 GKI 仓 diff=0 |
+| `one_shot_build.sh` | `KMI_GATE=1`（默认开）：编译后自动比对，FAIL 即 `return 1` 不出产物；preflight 先检查三个门禁文件存在 |
+| `build.yml` 第 50 步「KMI CRC 门禁」 | 编译内核之后；4 个候选 symvers 路径 + `find` 兜底；取不到 symvers 只 `::warning::`，不假通过 |
+
+**由此得到的安全边界（后续做"功能全开"的判据）**
+
+- `genksyms` 按**函数原型 + 其引用的类型定义**算 CRC，不看函数体。因此：
+  - 只改函数**内部实现** → CRC 不变 → 零漂移 → 可刷
+  - 改**导出函数签名**、或改被导出函数原型引用的**结构体布局**（如给 `task_struct` 加字段）
+    → 大面积 CRC 变 → 门禁逐条点名 → 必须回退或同步重编 vendor
+- Android vendor hook（`__tracepoint_android_rvh_*` / `_vh_*`）在本机契约里共 **78** 个，
+  其中**调度直接相关 34 个**（`rvh_select_task_rq_fair`、`rvh_can_migrate_task`、
+  `rvh_enqueue/dequeue_task_fair`、`rvh_try_to_wake_up`、`vh_scheduler_tick`、
+  `rvh_newidle_balance`、`rvh_set_user_nice`、`vh_cgroup_set_task`、`pelt_rt_tp` 等）。
+  这些 tracepoint 是 AOSP 原生已有符号（已实测存在于本机契约），按上文 genksyms 机制
+  推断"用 vendor hook 写调度补丁不改原型 → 不漂 CRC"；**该推断尚未经一次实际 vendor
+  hook 补丁构建验证**，落地时仍以门禁输出为准。
+- 硬约束面量化：vendor∩official 交集内调度/任务类符号 **208** 个、仅 official 有 **426** 个
+  —— 改动若触及，门禁立刻报出。
