@@ -1721,6 +1721,7 @@ jobs:
           grep -qF 'Wild: schedutil is the intended governor' common/drivers/cpufreq/cpufreq.c
           grep -qF 'rcu_gp_wq = alloc_workqueue("rcu_gp", WQ_MEM_RECLAIM | WQ_UNBOUND, 0);' common/kernel/rcu/tree.c
           test "$(grep -c 'Candidate sg has no more than one task per CPU' common/kernel/sched/fair.c)" = 0
+          ! awk '/^static int need_active_balance/,/^}/' common/kernel/sched/fair.c | grep -q 'struct sched_domain'
           echo "调度补丁 3/3 落地"
 
       - name: 配置内核选项

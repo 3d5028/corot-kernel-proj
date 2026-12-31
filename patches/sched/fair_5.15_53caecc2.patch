@@ -115,7 +115,15 @@ index 40e9cf4..ea34696 100644
  	if (env->sd->flags & SD_NUMA)
  		env->fbq_type = fbq_classify_group(&sds->busiest_stat);
  
-@@ -10102,19 +10084,6 @@ static int need_active_balance(struct lb_env *env)
+@@ -10091,7 +10073,6 @@ static int imbalanced_active_balance(struct lb_env *env)
+ 
+ static int need_active_balance(struct lb_env *env)
+ {
+-	struct sched_domain *sd = env->sd;
+ 
+ 	if (asym_active_balance(env))
+ 		return 1;
+@@ -10102,19 +10083,6 @@ static int need_active_balance(struct lb_env *env)
  	if (imbalanced_active_balance(env))
  		return 1;
  
@@ -135,7 +143,7 @@ index 40e9cf4..ea34696 100644
  	if (env->migration_type == migrate_misfit)
  		return 1;
  
-@@ -10778,19 +10747,6 @@ static void nohz_balancer_kick(struct rq *rq)
+@@ -10778,19 +10746,6 @@ static void nohz_balancer_kick(struct rq *rq)
  
  	rcu_read_lock();
  
@@ -155,7 +163,7 @@ index 40e9cf4..ea34696 100644
  	sd = rcu_dereference(per_cpu(sd_asym_packing, cpu));
  	if (sd) {
  		/*
-@@ -11011,11 +10967,7 @@ static void _nohz_idle_balance(struct rq *this_rq, unsigned int flags,
+@@ -11011,11 +10966,7 @@ static void _nohz_idle_balance(struct rq *this_rq, unsigned int flags,
  	 */
  	smp_mb();
  
@@ -168,7 +176,7 @@ index 40e9cf4..ea34696 100644
  		if (!idle_cpu(balance_cpu))
  			continue;
  
-@@ -12027,7 +11979,6 @@ void unregister_fair_sched_group(struct task_group *tg) { }
+@@ -12027,7 +11978,6 @@ void unregister_fair_sched_group(struct task_group *tg) { }
  
  #endif /* CONFIG_FAIR_GROUP_SCHED */
  
