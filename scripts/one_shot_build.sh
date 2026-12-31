@@ -471,7 +471,9 @@ apply_all_features() {
   # d) 调度优化补丁（CI: use_sched=true，同一批 patches/sched/*.patch）
   if [ "$USE_SCHED" = "1" ]; then
     PS="$WS/patches/sched"
-    [ -d "$PS" ] || git_try PROJ "$WORK/corot-proj" main "https://github.com/3d5028/corot-kernel-proj.git" && PS="$WORK/corot-proj/patches/sched"
+    if [ ! -d "$PS" ]; then
+      git_try PROJ "$WORK/corot-proj" main "https://github.com/3d5028/corot-kernel-proj.git" && PS="$WORK/corot-proj/patches/sched"
+    fi
     [ -d "$PS" ] || die "缺少 patches/sched"
     for q in fair_5.15_53caecc2.patch cpufreq_force_schedutil_5.15.patch rcu_unbound_5.15.patch; do
       [ -f "$PS/$q" ] || die "缺少 $PS/$q"
