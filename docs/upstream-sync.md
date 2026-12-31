@@ -682,3 +682,36 @@ allocstall 而非 pgscan。
 内核侧附带核清两事实：① tiann PR#3958（wrapped pty 引用平衡）10-31 已合并，早于 builtin 钉点
 11-16，`kernel/infra/file_wrapper.c` 内含 get_file/fput 配对 → 该探针在我们的树上原理性不可阳；
 ② app seccomp 拦掉了 ksu_driver fd 探针（设备 seccomp 策略，非我们改动）。
+### 6.18 load 14-18 的 R/D 拆解（2026-12-31，纯只读采样，无负载制造）
+
+方法：/proc/*/task/*/stat 遍历，0.2s×27 快照求时间平均，对齐 loadavg 口径（kernel 的 load
+= R+D 的指数衰减均值）。
+
+**结论先行：本机 load 里约 12 是恒定内核线程占位，真实可运行压力只有 R≈2.7/8 核，是健康的。**
+
+| 量 | 实测 |
+|---|---|
+| active(R+D) 时间平均 | **14.74**（对照 loadavg=15.08，吻合，口径验证通过） |
+| D 平均 | **12.07**（5 次快照恒为整 12 个，零波动） |
+| R 平均 | **2.67**（含采样 python3 自身 1.0；扣除后用户态 R≈1.7） |
+
+**D=12 的成分（全部 ppid=2 内核线程、全部自开机累计 CPU 合计仅 0.8s）**：
+
+| 线程 | 数量 | wchan | 本质 |
+|---|---|---|---|
+| `wdtk-0..7` | 8 | `kwdt_thread` | MTK 看门狗喂狗线程（每核一个），周期性 uninterruptible sleep |
+| `hang_detect` | 1 | msleep | MTK 卡死检测 |
+| `ccci_poll`/`ccci_spd` | 2 | msleep | MTK modem(IPC) 轮询 |
+| `disp_echk` | 1 | msleep | 显示错误检查 |
+
+这是 MTK vendor 内核线程用 `msleep`(TASK_UNINTERRUPTIBLE) 而非可冻结/中断等待的**固有
+loadavg 通胀**，设计使然、零 CPU 代价、不可也不需要消除（除非改 vendor 线程实现）。
+任何在 MTK 机上看到的 "load 底数≈12" 都应先扣掉这项再解读。
+
+**对既有记录的修正**：6.14 里把 load 15-18 归因"背景负载来源之一 xmsfkeeper"不准确——
+keeper 被掐后 load 只从 ~17 降到 ~15，降幅≈2，与 R 端吻合；底数 12 一直是内核线程。
+systemui/sf/operit 是 CPU 时间大户（top 103%/86%/75%）但绝大多数时刻处于 S 态，
+不贡献 loadavg。btop 显示的"负载高"同理是 CPU% 瞬时值，与 load 口径不同。
+
+**方法沉淀**：以后看本机"真实负载" = loadavg − 12，或直接用 `nr_active − 12`
+（active 探针脚本 `loadavg_probe.py`，只读、无负载，可复用）。
