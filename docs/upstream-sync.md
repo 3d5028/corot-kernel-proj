@@ -532,3 +532,119 @@ builtin-new 独有提交按前缀聚类以 `kernel/` 为主（451/862），最�
 即 main 的 susfs 命中大头在**管理器侧**，kernel 侧反而 builtin-new 最全；换基座到 builtin-new
 要重写我们的 uapi7/uid_policy 移植补丁（此前 dry-run 4 处冲突）。当前判断：**不动**，继续钉
 builtin，若需要 builtin-new 独有 kernel 特性再按单补丁评估移植。
+### 6.14 刷机后运行时全量验证 + A 层调优落地（2026-12-31 实测，boot bd792151）
+
+刷机对象：CI thin 全开包（schedutil 强制 + RCU unbound + fair 补丁），boot_a sha256
+`bd792151e826…2af13851`，slot _a，419 模块加载，KernelSU `u:r:ksu:s0`，Enforcing。
+
+**补丁运行时判定**
+
+| 项 | 证据 | 结论 |
+|---|---|---|
+| cpufreq_force_schedutil | 刷前三 policy=sugov_ext；刷后全 schedutil；判别测试 root 写 conservative → 读回 schedutil | **生效** |
+| rcu_unbound | `kworker/u16:*-rcu_gp`（u=unbound pool）13 个 | **生效** |
+| fair 补丁 | 14/14 hunk、CRC 零漂移、无 .rej；无运行时可观测指纹 | 代码在，**收益未证实** |
+| 温控共存 | 强制 schedutil 后 policy7 max 2850000→1900000 随温变、12 cooling device 正常 | 无副作用 |
+| dmesg 致命 | `BUG:`/`Oops`/`panic`/`disagrees about version`/`Unknown symbol` 全 0 | 干净 |
+
+**⚠ 测量自纠两条**
+1. 上轮"致命计数 627"系大小写不敏感 grep 把 `debug:` 误配成 `BUG:`；敏感重测为 0。
+2. **设备 `/proc/config.gz` 是伪装串**（坐实）：与仓库 `config/stock_defconfig` 的
+   `CONFIG_*` 行 diff=0，且显示 `LTO_CLANG_FULL=y` 而 CI 日志是 thin。真值核对要用
+   `/proc/kallsyms`（rekernel=30 / nomount=8 / baseband_guard=1 / susfs=31 符号在树）、
+   `/proc/sys/*` 实读、`uname -v`、btf 存在性等旁证。**运行时诊断勿信 config.gz**。
+
+**vermagic≠内核版也能加载的机制**（240 个 vendor ko 全为 5.15.180，内核 5.15.227）：
+`kernel/module.c same_magic()` 在 `has_crcs`（=CONFIG_MODVERSIONS）时先跳过版本段再比
+flags+arch，故版本串不参与比较；拦大版本迁移的不是 vermagic 而是 3063 个符号 CRC 契约。
+
+**A 层调优（已落地 `/data/adb/modules/corot-tunable`，service.sh 立即+15s+60s 三次重施）**
+
+| 项 | 值 | 依据 |
+|---|---|---|
+| tcp_congestion_control | bbr3 | vendor `networksetting.rc` early-init 写死 bic 盖掉内核默认；实测 137 连接跑 bbr3 |
+| min_free_kbytes | 32768 | 默认 11584：6.6GB 固定持有暴压下 MemFree 塌到 17-77MB、allocstall 最高 9502、p_max 800ms、PSI 10.2；抬后同压 MemFree 201MB、回收计数≈0 |
+| watermark_scale_factor | 80 | 同上；`persist.vendor.watermark_scale_factor` prop 钩子（init.rc:1566）实测可用，双保险 |
+
+**MGLRU 决定性对照（bench7 同压）**：OFF direct=+13389 / allocstall+147；ON(0x3) **direct=0**
+全走 kswapd、尾延迟 max 183<211ms、majfault 略高（224 vs 130，样本弱）。方向利好但 n=1，
+冻结前补 2 轮。写 0x7 读回 0x3（bit2 该树不接受）。
+
+**agent+btop 同时"崩溃"事件（11:05-11:08）**：内核无恙——pstore 是上次开机的尾巴
+（`reboot … 'shell'`，panic 命中 0）、oom_kill=0、crash buffer 无 operit/btop；实为
+我的暴压（8×6GB 持有 + 16 CPU 忙等）触发 AMS 回收：`am_kill app.operit adj50 SwipeUpClean`。
+**教训：本机制造内存负载即可，禁止 CPU 忙等+满持有叠加；`pkill -f` 会误杀自身 shell(143)，
+清进程必须按 PID。** 另发现与压测无关的背景负载：`com.xiaomi.xmsfkeeper` 自 09:38 起
+每 10s 死一次（SecurityException bind XMPushService，dropbox 117+ 份），是 load 常态
+15-18 的来源之一，待单独处置。
+
+**运行时余项**：debugfs 未默认挂载（sched_features 类手段需临时挂载）；
+`sched_pelt_multiplier=4` 不动；`bbr3` 在 available 列表确认 networking 特性在树。
+### 6.15 MGLRU 复测否决 + B 层 config 判据（2026-12-31 实测）
+
+**MGLRU 两轮复测（同压 6.6GB 固定持有，默认水位）方向翻转 → 否决编进默认：**
+
+| 轮 | 组 | direct_scan | kswapd | allocstall | p_max |
+|---|---|---|---|---|---|
+| rep0 | OFF(0x0) | 0 | 0 | 0 | 352ms |
+| rep0 | ON(0x3) | +4288 | +66986 | +11 | 231ms |
+| rep1 | OFF(0x0) | +42713 | +59066 | +293 | 412ms |
+| rep1 | ON(0x3) | +55755 | +103615 | +740 | 567ms |
+
+上一轮"ON 后 direct=0"属运气样本；两轮合计 **ON 不比 OFF 好**（rep1 反而更差）。
+结论：`CONFIG_LRU_GEN_ENABLED` **保持不编进**，运行时想试再手动 `echo 0x3`。已回滚 0x0000。
+（同时说明：水位才是本机直接回收的主导变量，见 6.14 A 层数据。）
+
+**B 层（重编相关）vendor ko 依赖扫描**（240 个 ko，python 原始字节提取）：
+
+| 符号 | 命中 | 含义 |
+|---|---|---|
+| `__ubsan_handle_cfi_check_fail_abort` | 480 | CFI/UBSAN shim，**CFI+UBSAN 不能关**（证实旧结论） |
+| `__cfi_check` / `__cfi_slowpath_diag` / `__cfi_jt_*` | 240/248/224/212 | 同上 |
+| `__asan_*` | **0** | KASAN 其实无 ko 依赖；但 HW_TAGS 被 cmdline `arm64.nomte` 关闭，省不了什么 → **不动** |
+| `btf_trace_*` | 26 | vendor ko 引用 tracepoint BTF → **DEBUG_INFO_BTF 不能关**（6MB 常驻是必须付的钱） |
+
+BTF 旁证：`/sys/fs/bpf` 有 35 个 pin 项，BPF 在被实际使用。
+
+**由此收敛：本轮无任何需要进内核 config 的未决项。**
+- bbr3 / min_free / wsf 全部落在运行时模块 `corot-tunable`（内核改不动 vendor rc 的写入）；
+- MGLRU 否决；CFI/UBSAN/BTF 必须保留；KASAN(HW_TAGS+nomte) 无收益；SCHEDSTATS/HZ 改动
+  收益不可证明、且各有回归面 → 不搭车。
+- 故"再来一次全量 thin"没有必要：**当前已刷的 bd792151 就是特性全开的 thin 定稿**，
+  直接以同源码 + `CONFIG_LTO_CLANG_FULL=y` 上 ECS 出 full 定稿即可（省一次编译）。
+
+**A 层持久化待验一项**：模块 service.sh 的开机时序（vendor 在 boot_completed 写 11584，
+模块立即+15s+60s 三次重施压制）——需一次真重启验证，非编译成本。
+### 6.16 xmsfkeeper 死亡循环处置（2026-12-31，重启验证前）
+
+**根因链**：`com.xiaomi.xmsfkeeper`（MIUI 推送保活器）每 10s bind
+`com.xiaomi.xmsf/.XMPushService` 被拒 → `SecurityException`（Intent `xflg=0x4`，MIUI 后台绑定限制）
+→ 自杀 → AMS 复拉 → 循环。开机 2h 累计 735 次 `am_proc_died`、267 份 dropbox 崩溃。
+排查确认：非模块所致（`/data/adb` 全搜无 xmsf 关联；`wps_netban.sh` 只封 WPS uid，无关）。
+唯一循环源即 keeper（其余小米包死亡均为个位数、正常回收）。
+
+**处置**：`pm disable-user --user 0 com.xiaomi.xmsfkeeper`（用户级禁用，可逆，
+恢复：`pm enable com.xiaomi.xmsfkeeper`；xmsf 本体未动）。
+
+**验证**（禁用后 7 分钟观察窗）：
+- 最后一次 keeper 死亡 = 禁用瞬间 11:44:25，此后零新增
+- 残留进程存活 6:46+（此前从不超过 10s）；重启后不复活即为最终确认
+- dropbox 新增 1 份系 `com.xiaomi.aicr:cognitionService`（另一事件，全开机仅 2 次，不处置）
+
+**顺带纠偏 load=17 归因**：keeper 非主力（只贡献周期性 JVM 冷启+日志/IO 噪音）。
+`top` 实测主力：systemui ~103%、surfaceflinger ~86%、app.operit ~75%、system_server ~32%。
+`kz`（termux_keepalive 的 epoll cgroup watcher，用户自建，勿动）：`/proc/1790/stat`
+utime delta 实测 98 ticks/5s ≈ **2% CPU**，top 显示的 85.7% 是瞬时唤醒毛刺——不是忙等。
+
+**再次自纠**：`pgrep -f xmsfkeeper` / `pkill -f brutal.py` 两次都匹配到调用方自身命令行，
+分别导致 shell 被 137/143 自杀。**规则：模式串绝不与自身命令行文本重叠，杀进程按 PID。**
+
+**真重启验证（12:33 重启，up 2min 与 6min 两次采样）**：A 层三项全部由模块开机自动落地
+tcp=bbr3 / mf=32768 / wsf=80（prop=80 双保险）；mglru=0x0000、pelt=4、三 policy=schedutil
+如设计；boot_a=bd792151e826 未变、419 模块、dmesg 致命 0、ping 0% 丢包；keeper 禁用持久
+（disabled-list 在列、开机以来死亡 0 次、dropbox 冻结在 288 不再增长）。load 稳态回落中
+（1/5/15=14.6/10.2/4.4，主力 systemui/sf/operit，非 keeper）。allocstall_normal=0（开机以来）。
+注意：pgscan_direct 开机 6min 即 ~3.7M 为本机启动固有（上次开机同量级），水位健康度看
+allocstall 而非 pgscan。
+
+**→ 运行时检查全部通过，thin 定稿 = bd792151（无需再编 thin，无未决 config）。冻结待 ECS full。**
