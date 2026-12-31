@@ -455,3 +455,75 @@ CI 侧**无需改动**：`ci-thin-verify.yml` 已是 `version: ""`，由 kleaf �
   hook 补丁构建验证**，落地时仍以门禁输出为准。
 - 硬约束面量化：vendor∩official 交集内调度/任务类符号 **208** 个、仅 official 有 **426** 个
   —— 改动若触及，门禁立刻报出。
+### 6.12 调度优化补丁全开冒烟（2026-12-31 实测）
+
+用户决定：不做阶梯测试，先全开跑 GitHub thin，有问题再收敛。落地方式：
+
+- 补丁随仓入库（`patches/sched/`，两仓各一份、diff=0），CI 与 ECS 同源、无外链依赖。
+- `build.yml` 新增 workflow_call 输入 `use_sched`（boolean，默认 false）+ 步骤
+  「应用调度优化补丁」（位于 Re-Kernel 之后、配置内核选项之前），`patch -p1 -F5` 依次应用
+  三个补丁，并做落地断言（特征行 + 死变量复查）。
+- `ci-thin-verify.yml` 新增同名 dispatch 输入（默认 true）并透传。
+
+纳入的三个补丁（基线 8b79ce9d4644 上 dry-run 核验，来源 WildKernels/kernel_patches `common/`）：
+
+| 补丁 | 触及文件 | dry-run | 备注 |
+|---|---|---|---|
+| `fair_5.15_53caecc2.patch` | kernel/sched/fair.c + sched-pelt.h | -F5 干净，14 hunk | 上游调度回溯簇 |
+| `cpufreq_force_schedutil_5.15.patch` | drivers/cpufreq/cpufreq.c | 默认干净 | governor sysfs 重定向 |
+| `rcu_unbound_5.15.patch` | kernel/rcu/tree.c | 默认干净 | rcu_gp/rcu_par_gp 加 WQ_UNBOUND |
+
+共同点（实测）：EXPORT_SYMBOL 增删 = 0、`include/` 改动 = 0 —— CRC 风险面小，最终以 KMI 门禁为准。
+
+排除项（实测，不是没试）：
+- `fair_5.15.patch`（另一变体）：-F5 仍有 1 hunk 失败 → 不用。
+- `schedutil_5.15*.patch` 三个变体：hunk#1 全部失败（要求删的 `saved_idle_calls` 段与我们的
+  `sugov_cpu` 结构不符）→ 不用。
+- `adjust_cpu_scan_order.patch`：与 fair 补丁同文件，互斥风险 → 暂不纳入。
+- AOSP 5.15 树里不存在 `SCHED_CORE`/`GROUP_IDENTITY`/`BORE` 这些 Kconfig（实测 0 命中）；
+  `SCHED_AUTOGROUP` 与 Android cgroup 管理冲突，不可开。
+
+冒烟记录：
+- run 52873800125：新步骤因循环变量漏写 `.patch` 后缀失败（工具层 bug，非内核问题）→ 修 `83545292`。
+- run 52874527669：三个补丁全部落地成功，**编译失败于 fair.c:10076
+  `unused variable 'sd' [-Werror]`** —— 上游补丁删掉了 `need_active_balance()` 里 `sd` 的全部使用
+  但没删声明（该补丁面向的树没开 -Werror）。这是 thin 冒烟抓到的第一个真实内核级问题，
+  正是“CI 全开”要检验的东西。修正：在补丁内新增 hunk 删除该声明（后续 hunk 新侧行号相应 -1），
+  CI 步骤加死变量断言。本地以钉基线原文件重放：14/14 hunk 成功、函数内 `sd` 计数=0。
+  提交 GKI `9195c259` / proj `582f2f4`，重触发 run 52875890606（结果见文末）。
+
+⚠️ 已知行为变更（设备现状实测过）：`cpufreq_force_schedutil` 只拦截 sysfs `scaling_governor`
+写入路径，白名单 schedutil/performance/powersave。本机当前 governor 是 MTK 的 **`sugov_ext`**
+（available: `sugov_ext conservative powersave performance schedutil`），任何向 `sugov_ext` 的
+sysfs 切换都会被重定向到 `schedutil`。刷入后需实测 governor 现状与续航/温控表现，
+不满意就把该补丁从 `use_sched` 组合拆成独立开关。
+
+### 6.13 SukiSU-Nova `builtin-new` 分支状态（2026-12-31 实测）
+
+结论：**builtin-new 不存在“跟上上游”这回事——它是被上游搁置的补特性分支，最后提交停在
+11-16，已停滞 6 周**。需要它独有的东西只能自己 rebase/cherry-pick，不是等合并。
+
+| 事实 | 实测值 |
+|---|---|
+| builtin-new tip | `5a3ec414`，日期 **2026-11-16**（与 builtin `4bec532d` 同日） |
+| 上游 main tip | `4d2be920`（12-19），**领先 builtin-new 377 个提交** |
+| builtin-new 独有提交 | **862 个**（merge-base `cf41f112`，10-18） |
+| 上游全部分支 | builtin / builtin-new / dev / main / weblate，共 5 个 |
+| 上游最后整体 push | 2026-12-19（main 线在动，builtin 两线没动） |
+| fork 的 builtin-new | 与上游逐字节同 SHA（我们没动过它） |
+| 我们的钉点 | CI 钉 builtin `4bec532d`；fork main = upstream/main + 本地 8 提交、落后 0 |
+
+builtin-new 独有提交按前缀聚类以 `kernel/` 为主（451/862），最后几条 11-14~11-16，如
+`sucompat: fix adb_root hooks`、`Add sus_path_uid_filter`。特性矩阵（逐树 grep 文件数，本轮修正
+了上一轮 `\|` 在 ERE 里当字面竖线造成的假阴性）：
+
+| 特性 | builtin | builtin-new | main |
+|---|---|---|---|
+| susfs\|SUSFS | 25 | 32 | 116（kernel 侧仅 4，manager/ksud 侧 84） |
+| avc_spoof | 0 | 7 | 22 |
+| uts_spoof | 0 | 1 | 4 |
+| module_blacklist | 0 | 5 | 8 |
+
+即 main 的 susfs 命中大头在**管理器侧**，kernel 侧反而 builtin-new 最全；换基座到 builtin-new
+要重写我们的 uapi7/uid_policy 移植补丁（此前 dry-run 4 处冲突）。当前判断：**不动**，继续钉
+builtin，若需要 builtin-new 独有 kernel 特性再按单补丁评估移植。
