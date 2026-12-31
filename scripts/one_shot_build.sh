@@ -132,7 +132,8 @@ fetch_source() {
     # 主源按固定 SHA 取（SHA 版本串要与源码 commit 一致）；镜像只有分支 tarball，
     # 用它时必须取分支真实 tip 覆盖 KERNEL_BASE_SHA，否则版本串里的 hash 是假的。
     if fetch_url KERNEL_TARBALL "$tgz" \
-      "https://android.googlesource.com/kernel/common/+archive/${KERNEL_BASE_SHA}.tar.gz"; then
+      "https://android.googlesource.com/kernel/common/+archive/${KERNEL_BASE_SHA}.tar.gz" \
+      "https://codeload.github.com/TapasKitchen/kernel_common-android13-5.15-lts/tar.gz/${KERNEL_BASE_SHA}"; then
       :
     else
       log "  官方源失败，回退镜像（分支 tip）"
