@@ -21,6 +21,7 @@ WS=$WORK/GKI_KernelSU_SUSFS
 LTO=${LTO:-thin}
 CVE=${CVE:-1}   # 1=打 CVE-2026-43499/53163 修复链（与 CI 默认一致），0=跳过
 KPM=${KPM:-0}    # 1=CONFIG_KPM=y（无 KernelPatch 时仍不可用，仅验证构建/启动）
+USE_SCHED=${USE_SCHED:-0}  # 1=叠加 patches/sched 三个调度补丁（与 CI use_sched 输入同源同补丁，复现 thin 时两边同置）
 KMI_GATE=${KMI_GATE:-1}   # 1=构建完用双 KMI 契约校验 Module.symvers，漂移即判定禁止刷入
                           #   （lib/lz4 两次 bootloop 的自动化拦截；置 0 跳过，不建议）
 KSU_SHA=${KSU_SHA:-4bec532dd447e2852aa8932afa768255350c103a}   # 与 CI「对齐 corot KernelSU 固定提交」同值；置空则不钉
@@ -465,6 +466,22 @@ apply_all_features() {
         || die "CVE-2026-43499 修复链应用失败（看 $LOGS/feat.log）"
       log "  CVE-2026-43499 修复链 OK"
     fi
+  fi
+  # d) 调度优化补丁（CI: use_sched=true，同一批 patches/sched/*.patch）
+  if [ "$USE_SCHED" = "1" ]; then
+    PS="$WS/patches/sched"
+    [ -d "$PS" ] || git_try PROJ "$WORK/corot-proj" main "https://github.com/3d5028/corot-kernel-proj.git" && PS="$WORK/corot-proj/patches/sched"
+    [ -d "$PS" ] || die "缺少 patches/sched"
+    for q in fair_5.15_53caecc2.patch cpufreq_force_schedutil_5.15.patch rcu_unbound_5.15.patch; do
+      [ -f "$PS/$q" ] || die "缺少 $PS/$q"
+      ( patch -p1 -F5 --forward --no-backup-if-mismatch -d "$K" -i "$PS/$q" ) >>"$LOGS/feat.log" 2>&1 \
+        || die "调度补丁 $q 应用失败（看 $LOGS/feat.log）"
+    done
+    grep -qF 'Wild: schedutil is the intended governor' "$K/drivers/cpufreq/cpufreq.c" || die "调度补丁断言1失败"
+    grep -qF 'rcu_gp_wq = alloc_workqueue("rcu_gp", WQ_MEM_RECLAIM | WQ_UNBOUND, 0);' "$K/kernel/rcu/tree.c" || die "调度补丁断言2失败"
+    [ "$(grep -c 'Candidate sg has no more than one task per CPU' "$K/kernel/sched/fair.c")" = "0" ] || die "调度补丁断言3失败"
+    awk '/^static int need_active_balance/,/^}/' "$K/kernel/sched/fair.c" | grep -q 'struct sched_domain' && die "调度补丁断言4失败：死 sd 声明仍在"
+    log "  调度补丁 3/3 OK"
   fi
   log "功能全开完成"
 }
