@@ -648,3 +648,37 @@ tcp=bbr3 / mf=32768 / wsf=80（prop=80 双保险）；mglru=0x0000、pelt=4、�
 allocstall 而非 pgscan。
 
 **→ 运行时检查全部通过，thin 定稿 = bd792151（无需再编 thin，无未决 config）。冻结待 ECS full。**
+### 6.17 调度最优性盘点 + duck_detector 报告归因分类（2026-12-31）
+
+**调度面终态**（依据：/proc/kallsyms、debugfs sched_features、构建侧 patch 集）
+- 编译层已含：fair 修复回移（不改 feature 默认值，运行时特性列表=5.15 stock 集合）、
+  cpufreq 强制 schedutil（sugov_ext 代码仍在树 kallsyms=780 符号，但不再被选中）、
+  rcu unbound、PSI=y、NO_HZ_IDLE、PREEMPT、HZ=250。
+- 树里**不存在**：WALT/group identity（walt_sym=0、gi_sym=0、无 /dev/stune）——GKI 5.15 无此项，
+  MTK 厂商调度在 ko 里（vermagic 契约锁定，不可动）；SCHED_CORE（arm64 5.15 不支持）。
+- 运行时已核：autogroup 文件不存在（GKI 未编）；rt_runtime=950000 stock；pelt_multiplier=4 保持。
+- P1-2（sugov_ext rate_limit 对照）**作废**：governor 已钉 schedutil，sugov_ext 参数不再被使用。
+- 结论：在不引入新回移（每引一个都要过 CRC 契约+刷机回归）的前提下，调度编译配置=当前可达最优。
+  剩余已知候选均被数据否决或收益不可证：MGLRU（6.15 否决）、HZ1000（P2）、SCHEDSTATS（可运行时
+  切换无需重编）。
+
+**A 层三项与"编译时错误"的关系**：均**不是**编译错、被 KSU 打补丁遮掩——
+- 内核 `CONFIG_DEFAULT_TCP_CONG="bbr3"` 已编对，是 vendor `networksetting.rc` 在 early-init
+  用 bic 覆盖（cmdline/config 都赢不了 boot 后的 rc 写入，运行时模块是唯一正确层）。
+- min_free/wsf 同理：vendor rc 在 boot_completed 写值，内核无对应 config 可控；
+  governor 强制才是编译层的活，我们已放编译层。
+
+**duck_detector（2026-12-31 12:51 扫描，v1310）5 DANGER + 2 WARNING 归因**：
+| 卡片 | 归因 | 内核相关? |
+|---|---|---|
+| Dangerous Apps (HMA×5) | HMA 模块（PackageInstaller session 差分） | 否，用户态 |
+| Mount critical | Zygisk/hybrid_mount 跨进程 mount 表差异 | 否，模块 |
+| Native Root 1 信号 | ksud sulist 扫描的 procfs atime 副作用（FindSulist）；supercall ratio 2.54 为 KernelPatch 探针（本机无 KP，纯计时噪声级） | 否，KSU 用户态 |
+| SELinux DirtySepolicy | avdSeqNo=8 策略重载（Zygisk/SUSFS 注入）；ksu 域/context 全部 INVALID 正确拒绝 | 否，模块 |
+| TEE review | Play Integrity 相关，non-kernel | 否 |
+| ADB enabled / usb.config=adb | 用户设置+property | 否 |
+| **Kernel Check 卡本身：CLEAR**（uname 三源一致 g8b79ce9d4644、CVE-2024-43093 patched、kptr_restrict OK、cmdline 14 规则无命中） | — | **内核侧零红项** |
+
+内核侧附带核清两事实：① tiann PR#3958（wrapped pty 引用平衡）10-31 已合并，早于 builtin 钉点
+11-16，`kernel/infra/file_wrapper.c` 内含 get_file/fput 配对 → 该探针在我们的树上原理性不可阳；
+② app seccomp 拦掉了 ksu_driver fd 探针（设备 seccomp 策略，非我们改动）。
