@@ -1713,7 +1713,7 @@ jobs:
           set -e
           # 2026-12-31 基于基线 8b79ce9d4644 dry-run：三补丁 -F5 干净/语义核验通过，
           # EXPORT_SYMBOL 增删=0、include/ 改动=0（最终由 KMI 门禁裁决）
-          for p in fair_5.15_53caecc2 cpufreq_force_schedutil_5.15 rcu_unbound_5.15; do
+          for p in fair_5.15_53caecc2.patch cpufreq_force_schedutil_5.15.patch rcu_unbound_5.15.patch; do
             echo "== 应用 $p"
             patch -p1 -F5 --no-backup-if-mismatch -d common \
               -i "$GITHUB_WORKSPACE/patches/sched/$p"
