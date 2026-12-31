@@ -490,7 +490,12 @@ CI 侧**无需改动**：`ci-thin-verify.yml` 已是 `version: ""`，由 kleaf �
   但没删声明（该补丁面向的树没开 -Werror）。这是 thin 冒烟抓到的第一个真实内核级问题，
   正是“CI 全开”要检验的东西。修正：在补丁内新增 hunk 删除该声明（后续 hunk 新侧行号相应 -1），
   CI 步骤加死变量断言。本地以钉基线原文件重放：14/14 hunk 成功、函数内 `sd` 计数=0。
-  提交 GKI `9195c259` / proj `582f2f4`，重触发 run 52875890606（结果见文末）。
+  提交 GKI `9195c259` / proj `582f2f4`。
+- run **52875890606 = 全绿**（编译 success、KMI 门禁 **PASS**：vendor 3063 符号 CRC不一致=0、
+  official 8714 CRC不一致=0；调度步骤「3/3 落地」，`kernel/sched` 相关 error/warning=0，
+  .rej=0，产物 Image sha256 前缀 `c377a8b8384b0d3f`，版本串仍为标准
+  `5.15.227-android13-8-g8b79ce9d4644`）。**调度补丁组合在 thin 下可编译、CRC 零漂移**——
+  待办只剩上机验证（重点：governor 是否被重定向出 `sugov_ext`，见下）。
 
 ⚠️ 已知行为变更（设备现状实测过）：`cpufreq_force_schedutil` 只拦截 sysfs `scaling_governor`
 写入路径，白名单 schedutil/performance/powersave。本机当前 governor 是 MTK 的 **`sugov_ext`**
