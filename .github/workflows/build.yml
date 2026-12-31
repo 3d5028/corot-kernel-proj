@@ -68,6 +68,10 @@ on:
         required: false
         type: boolean
         default: false
+      use_sched:
+        required: false
+        type: boolean
+        default: false
       cve_2026_43499_patch:
         required: false
         type: boolean
@@ -1701,6 +1705,23 @@ jobs:
           # 配置 defconfig（幂等）
           grep -q '^CONFIG_REKERNEL=y$' "$DEFCONFIG" || echo "CONFIG_REKERNEL=y" >> "$DEFCONFIG"
           grep -q '^CONFIG_REKERNEL_NETWORK=y$' "$DEFCONFIG" || echo "CONFIG_REKERNEL_NETWORK=y" >> "$DEFCONFIG"
+
+      - name: 应用调度优化补丁
+        if: inputs.use_sched
+        working-directory: ${{ env.KERNEL_ROOT }}
+        run: |
+          set -e
+          # 2026-12-31 基于基线 8b79ce9d4644 dry-run：三补丁 -F5 干净/语义核验通过，
+          # EXPORT_SYMBOL 增删=0、include/ 改动=0（最终由 KMI 门禁裁决）
+          for p in fair_5.15_53caecc2 cpufreq_force_schedutil_5.15 rcu_unbound_5.15; do
+            echo "== 应用 $p"
+            patch -p1 -F5 --no-backup-if-mismatch -d common \
+              -i "$GITHUB_WORKSPACE/patches/sched/$p"
+          done
+          grep -qF 'Wild: schedutil is the intended governor' common/drivers/cpufreq/cpufreq.c
+          grep -qF 'rcu_gp_wq = alloc_workqueue("rcu_gp", WQ_MEM_RECLAIM | WQ_UNBOUND, 0);' common/kernel/rcu/tree.c
+          test "$(grep -c 'Candidate sg has no more than one task per CPU' common/kernel/sched/fair.c)" = 0
+          echo "调度补丁 3/3 落地"
 
       - name: 配置内核选项
         working-directory: ${{ env.KERNEL_ROOT }}

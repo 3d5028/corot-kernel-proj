@@ -67,6 +67,11 @@ on:
         required: false
         type: boolean
         default: true
+      use_sched:
+        description: "叠加调度优化补丁（fair 回溯 / governor 重定向 / RCU unbound）"
+        required: false
+        type: boolean
+        default: true
       cve_2026_43499_patch:
         description: "叠加 CVE-2026-43499/53163 rtmutex 修复链"
         required: false
@@ -111,6 +116,7 @@ jobs:
       use_kpm: ${{ inputs.use_kpm }}
       use_rekernel: ${{ inputs.use_rekernel }}
       use_nomount: ${{ inputs.use_nomount }}
+      use_sched: ${{ inputs.use_sched }}
       use_networking: ${{ inputs.use_networking }}
       cve_2026_43499_patch: ${{ inputs.cve_2026_43499_patch }}
       export_susfs_patches: false
