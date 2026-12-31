@@ -715,3 +715,29 @@ systemui/sf/operit 是 CPU 时间大户（top 103%/86%/75%）但绝大多数时�
 
 **方法沉淀**：以后看本机"真实负载" = loadavg − 12，或直接用 `nr_active − 12`
 （active 探针脚本 `loadavg_probe.py`，只读、无负载，可复用）。
+### 6.19 ECS full-LTO 定稿构建：流程验证 + 两个脚本 bug（2026-12-31）
+
+（按约定不记录机型/磁盘等采购配置——随市场变；命令序列与坑见
+`docs/ECS-FULL-LTO-2026-12-29.md`、`docs/ECS-PITFALLS-2026-12-30.md`。）
+
+**流程验证结论**：`probe_env.sh → one_shot_build.sh preflight → LTO=full USE_SCHED=1 build`
+三步链路在干净机器上可复现，preflight 全绿（KSU 正确钉回 4bec532、证书 711B/392b8056 写入 OK、
+调度补丁 3/3 断言通过）。
+
+**本轮修掉两个真 bug**：
+1. `27f8350` 内核 tarball 只有 googlesource 单线——ECS 到 googlesource 不通（10s connect timeout），
+   而原回退分支用"镜像分支 tip"会污染版本串 hash。改为回退到 **同固定 SHA** 的镜像 tarball
+   （TapasKitchen codeload，实测 200），版本串 hash 保持 `8b79ce9d…` 与 thin 定稿完全一致。
+2. `e91c0cf` shell 优先级 bug：`[ -d "$PS" ] || git_try … && PS=…` 解析为 `(a||b)&&c`，
+   导致补丁目录**已存在**时反而把 PS 覆盖成不存在的路径 → `FATAL: 缺少 patches/sched`。
+   改成显式 `if [ ! -d "$PS" ]`。这个 bug 只在"WS 已含 patches/sched"时触发（我们的 fork 里有），
+   CI 不复现，属于 ECS 路径独有。
+
+**运维坑两个（非脚本问题，记录以免重复踩）**：
+- `pkill -f one_shot_build` 会把发起它的 ssh 远端 shell 一起带走（命令行含匹配串），
+  表现为"命令无输出/后续启动没执行"。改用按构建树路径匹配的 `pk.sh`，且排除自身与 PPID。
+- GitHub 侧偶发 `GnuTLS recv error (-110)`（TLS 抖动，同一 URL 重试即过）。ECS 已配
+  `http.version HTTP/1.1` + lowSpeedLimit 提升韧性；fetch_url/git_try 本身有重试。
+
+**重跑纪律**：feature 补丁段（BBG/BBRv3/NoMount）非幂等，中途 FATAL 后**必须清 common 树**
+（tarball 有缓存，重解包 ~5s）再重跑，否则 `--forward` 撞已应用报错。
